@@ -794,7 +794,7 @@ class PdfService {
                 }),
                 // Total Row
                 pw.TableRow(
-                  decoration: pw.BoxDecoration(color: accentGold.flatten(PdfColors.white, 0.7)),
+                  decoration: pw.BoxDecoration(color: PdfColor.fromHex('FEF3C7')),
                   children: [
                     _dataCell(hasDevanagari ? 'एकूण' : 'Total', isBold: true),
                     _dataCell('${items.length} ${hasDevanagari ? "नोंदी" : "Entries"}', isBold: true),
