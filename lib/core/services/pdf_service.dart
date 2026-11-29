@@ -965,7 +965,7 @@ class PdfService {
     );
   }
 
-  static pw.Widget _dataCell(String text, {bool isBold = false}) {
+  static pw.Widget _dataCell(String text, {bool isBold = false, PdfColor? textColor}) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
       child: pw.Center(
@@ -974,7 +974,7 @@ class PdfService {
           style: pw.TextStyle(
             fontSize: 8.5,
             fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal,
-            color: PdfColors.black,
+            color: textColor ?? PdfColors.black,
           ),
           textAlign: pw.TextAlign.center,
         ),

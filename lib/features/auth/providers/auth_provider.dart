@@ -55,13 +55,15 @@ class AuthProvider extends ChangeNotifier {
   }
 
   /// Listen to pending customer approvals for Dairy Owner
-  void _listenToPendingApprovals(String ownerId) {
+  void listenToPendingApprovals(String ownerId) {
     _approvalsSubscription?.cancel();
     _approvalsSubscription = _authService.streamPendingApprovals(ownerId).listen((list) {
       _pendingApprovals = list;
       notifyListeners();
     });
   }
+
+  void _listenToPendingApprovals(String ownerId) => listenToPendingApprovals(ownerId);
 
   /// Login with Username or Phone & Password
   Future<bool> login(String identifier, String password) async {
