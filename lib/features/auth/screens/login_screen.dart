@@ -9,6 +9,8 @@ import '../../../core/utils/security_helper.dart';
 import '../../../core/widgets/cow_logo.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/custom_text_field.dart';
+import '../../../core/services/local_database_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../providers/auth_provider.dart';
 import 'owner_register_screen.dart';
 import 'customer_register_screen.dart';
@@ -29,12 +31,41 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   LockoutStatus? _lockoutStatus;
   Timer? _countdownTimer;
+  String _dairyName = 'भोसले दूध डेअरी (Smart Dairy)';
+  String _ownerName = 'हर्षवर्धन भोसले';
 
   @override
   void initState() {
     super.initState();
+    _loadDairyBranding();
     _checkLockout();
     _identifierController.addListener(_onIdentifierChanged);
+  }
+
+  void _loadDairyBranding() async {
+    final localDb = LocalDatabaseService();
+    final profiles = localDb.getAll('dairy_profiles');
+    if (profiles.isNotEmpty) {
+      final p = profiles.first;
+      if (mounted) {
+        setState(() {
+          _dairyName = (p['dairyName'] ?? 'भोसले दूध डेअरी').toString();
+          _ownerName = (p['ownerName'] ?? p['name'] ?? 'हर्षवर्धन भोसले').toString();
+        });
+      }
+    }
+
+    try {
+      final snap = await FirebaseFirestore.instance.collection('dairy_profiles').limit(1).get();
+      if (snap.docs.isNotEmpty && mounted) {
+        final d = snap.docs.first.data();
+        setState(() {
+          _dairyName = (d['dairyName'] ?? _dairyName).toString();
+          _ownerName = (d['ownerName'] ?? d['name'] ?? _ownerName).toString();
+        });
+        await localDb.set('dairy_profiles', snap.docs.first.id, d);
+      }
+    } catch (_) {}
   }
 
   void _onIdentifierChanged() {
@@ -221,7 +252,42 @@ class _LoginScreenState extends State<LoginScreen> {
                     color: isDark ? AppColors.lightCream : AppColors.secondaryText,
                   ),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkCard : AppColors.softLightGreen.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AppColors.darkGreen.withOpacity(0.35)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.verified_rounded, size: 16, color: AppColors.darkGreen),
+                          const SizedBox(width: 6),
+                          Text(
+                            _dairyName,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: AppColors.darkGreen),
+                          ),
+                        ],
+                      ),
+                      if (_ownerName.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'डेअरी मालक: $_ownerName',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white70 : AppColors.textDark,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
 
                 // Card with Login Form
                 Container(

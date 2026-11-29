@@ -82,8 +82,7 @@ class SmsService {
       return 'स्मार्ट डेअरी - दूध नोंद 🥛\n'
           'दिनांक: $dateStr\n'
           'ग्राहक: ${customer.name}\n'
-          'आज दूध आले नाही (0L).\n'
-          'चालू बाकी: ${CurrencyFormatter.format(balance ?? customer.currentBalance)}\n\n'
+          'आज दूध आले नाही (0L).\n\n'
           'धन्यवाद!\n- $cleanDairy';
     }
 
@@ -91,15 +90,13 @@ class SmsService {
     final eveningStr = entry.eveningQty > 0 ? '${entry.eveningQty}L' : '0L';
     final totalStr = '${entry.totalQty}L';
     final amountStr = CurrencyFormatter.format(entry.totalAmount);
-    final currentBalStr = CurrencyFormatter.format(balance ?? (customer.currentBalance + entry.totalAmount));
 
     return 'स्मार्ट डेअरी - दूध नोंद 🥛\n'
         'दिनांक: $dateStr\n'
         'ग्राहक: ${customer.name}\n'
         'सकाळ: $morningStr | संध्याकाळ: $eveningStr\n'
         'एकूण दूध: $totalStr\n'
-        'दर: ₹${entry.ratePerLitre.toStringAsFixed(0)}/L | एकूण रक्कम: $amountStr\n'
-        'चालू शिल्लक: $currentBalStr\n\n'
+        'दर: ₹${entry.ratePerLitre.toStringAsFixed(0)}/L | एकूण रक्कम: $amountStr\n\n'
         'धन्यवाद!\n- $cleanDairy';
   }
 

@@ -64,14 +64,15 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          tag_name: v1.0.6
-          name: "Smart Dairy v1.0.6 - Multi-Month Custom Billing, Customer Delete & WhatsApp Pre-printed Summary"
+          tag_name: v1.0.7
+          name: "Smart Dairy v1.0.7 - Customer Statement PDF, Advance Backup & Restore, Owner Branding & Pull-to-Refresh"
           body: |
-            Smart Dairy Android APK v1.0.6 release with 4 major updates:
-            1. Separate monthly calculation breakdown and multi-month custom bill generator
-            2. Customer Delete button with confirmation safety dialog in both list and detail screens
-            3. Removed automatic all-bills generation in favor of manual pending months selection
-            4. Pre-printed Marathi WhatsApp message with balance due, quota, rate, and dairy details
+            Smart Dairy Android APK v1.0.7 release with new features & improvements:
+            1. Customer Monthly Account Statement in PDF format with itemized daily entries, payments, and Devanagari typography
+            2. Removed running balance from daily milk entry SMS/WhatsApp notification
+            3. Advance Data Backup & Restore: 1-click Google Cloud sync, export to JSON file, and restore from backup
+            4. Prominent Dairy & Owner Branding displayed for anyone installing/opening the APK
+            5. Pull-to-refresh (RefreshIndicator) & refresh buttons added across all key screens
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

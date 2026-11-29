@@ -15,6 +15,11 @@ import '../../billing/models/monthly_bill_model.dart';
 import '../../milk_entry/models/milk_entry_model.dart';
 import '../../payments/screens/upi_payment_screen.dart';
 import '../../../core/services/app_launcher.dart';
+import 'package:printing/printing.dart';
+import '../../../core/services/pdf_service.dart';
+import '../../milk_entry/repositories/milk_entry_repository.dart';
+import '../../settings/models/dairy_settings_model.dart';
+import '../../payments/models/payment_model.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final Function(int)? onNavigateTab;
@@ -31,6 +36,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   MilkEntryModel? _lastMilkEntry;
   String _ownerUpiId = '';
   String _dairyName = 'Smart Dairy';
+  String _ownerName = '';
   String _ownerPhone = '';
   bool _isLoading = true;
 
@@ -38,6 +44,142 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     _loadCustomerData();
+  }
+
+  void _openStatementMonthDialog() {
+    if (_customer == null) return;
+    int selectedMonth = DateTime.now().month;
+    int selectedYear = DateTime.now().year;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: const [
+              Icon(Icons.picture_as_pdf_rounded, color: AppColors.darkGreen),
+              SizedBox(width: 8),
+              Text('मासिक खाते स्टेटमेंट PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('ग्राहक: ${_customer!.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 14),
+              const Text('महिना निवडा (Select Month):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedMonth,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: List.generate(12, (i) {
+                  final m = i + 1;
+                  final name = DateFormatter.marathiMonths[i];
+                  return DropdownMenuItem(value: m, child: Text('$name ($m)'));
+                }),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedMonth = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              const Text('वर्ष (Year):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedYear,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: [selectedYear - 1, selectedYear, selectedYear + 1].map((y) {
+                  return DropdownMenuItem(value: y, child: Text(y.toString()));
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedYear = val);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करा'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _downloadCustomerStatementPdf(selectedYear, selectedMonth);
+              },
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: const Text('PDF पहा / डाऊनलोड करा'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.darkGreen),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _downloadCustomerStatementPdf(int year, int month) async {
+    if (_customer == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('मासिक खाते स्टेटमेंट PDF तयार होत आहे... 📄'), duration: Duration(seconds: 1)),
+    );
+
+    try {
+      final entries = await MilkEntryRepository().getCustomerEntriesForMonth(
+        customerId: _customer!.id,
+        year: year,
+        month: month,
+      );
+
+      final localDb = LocalDatabaseService();
+      final paymentList = localDb.query('payments', where: (p) {
+        if (p['customerId'] != _customer!.id) return false;
+        final dateVal = p['paymentDate'];
+        DateTime? d;
+        if (dateVal is Timestamp) {
+          d = dateVal.toDate();
+        } else if (dateVal is DateTime) {
+          d = dateVal;
+        } else if (dateVal is String) {
+          d = DateTime.tryParse(dateVal);
+        }
+        if (d == null) return false;
+        return d.year == year && d.month == month;
+      });
+
+      final payments = paymentList.map((d) => PaymentModel.fromMap(d, (d['id'] ?? '').toString())).toList();
+
+      final thisMonthCharges = entries.fold<double>(0.0, (s, e) => s + e.totalAmount);
+      final thisMonthPayments = payments.fold<double>(0.0, (s, p) => s + p.amount);
+      final opening = _customer!.currentBalance - thisMonthCharges + thisMonthPayments;
+
+      final dairyMap = localDb.get('dairy_profiles', _customer!.ownerId) ?? {};
+      final dairy = DairySettingsModel.fromMap(dairyMap, _customer!.ownerId);
+
+      final file = await PdfService.generateCustomerMonthlyStatementPdf(
+        customer: _customer!,
+        dairy: dairy,
+        year: year,
+        month: month,
+        monthEntries: entries,
+        monthPayments: payments,
+        previousBalance: opening > 0 ? opening : 0.0,
+      );
+
+      await Printing.sharePdf(bytes: await file.readAsBytes(), filename: 'My_Statement_${_customer!.name}_$year-$month.pdf');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('स्टेटमेंट तयार करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+        );
+      }
+    }
   }
 
   Future<void> _loadCustomerData() async {
@@ -64,6 +206,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (dairyMap != null) {
         _ownerUpiId = (dairyMap['ownerUpiId'] ?? '').toString();
         _dairyName = (dairyMap['dairyName'] ?? 'Smart Dairy').toString();
+        _ownerName = (dairyMap['ownerName'] ?? dairyMap['name'] ?? '').toString();
         _ownerPhone = (dairyMap['ownerPhone'] ?? '').toString();
       }
 
@@ -96,6 +239,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           final d = dairyDoc.data()!;
           _ownerUpiId = d['ownerUpiId'] ?? '';
           _dairyName = d['dairyName'] ?? 'Smart Dairy';
+          _ownerName = d['ownerName'] ?? d['name'] ?? '';
           _ownerPhone = d['ownerPhone'] ?? '';
         }
 
@@ -168,7 +312,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_dairyName),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_dairyName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (_ownerName.isNotEmpty)
+              Text(
+                'मालक: $_ownerName',
+                style: const TextStyle(fontSize: 11, color: Colors.white70),
+              ),
+          ],
+        ),
         actions: [
           TextButton.icon(
             onPressed: () => localeProvider.toggleLocale(),
@@ -184,9 +339,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      body: RefreshIndicator(
+        onRefresh: _loadCustomerData,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Welcome card
@@ -278,6 +436,23 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       ],
                     ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _openStatementMonthDialog,
+                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: AppColors.pureWhite),
+                      label: const Text(
+                        'माझे मासिक खाते स्टेटमेंट PDF',
+                        style: TextStyle(color: AppColors.pureWhite, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.pureWhite, width: 1.5),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -421,7 +596,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 }
 

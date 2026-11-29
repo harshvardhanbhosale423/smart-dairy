@@ -93,6 +93,16 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
         title: Text(context.tr('monthly_bills')),
         actions: [
           IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'रिफ्रेश करा',
+            onPressed: () {
+              final user = context.read<AuthProvider>().currentUser;
+              if (user != null) {
+                context.read<BillingProvider>().listenToOwnerBills(user.uid);
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.add_chart_rounded, size: 24),
             tooltip: 'महिने निवडून बिल बनवा',
             onPressed: () => _openCreateBill(),
@@ -172,22 +182,37 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
           Expanded(
             child: billing.isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : bills.isEmpty
-                    ? EmptyStateWidget(
-                        title: 'या महिन्यासाठी बिल उपलब्ध नाही',
-                        message: 'ग्राहकांचे महिने निवडून अचूक व पारदर्शक बिल तयार करण्यासाठी खालील बटनावर टॅप करा.',
-                        buttonText: 'महिने निवडून बिल बनवा',
-                        onButtonPressed: () => _openCreateBill(),
-                        icon: Icons.receipt_long_rounded,
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
-                        itemCount: bills.length,
-                        itemBuilder: (ctx, index) {
-                          final bill = bills[index];
-                          return _buildBillCard(bill, isDark);
-                        },
-                      ),
+                : RefreshIndicator(
+                    onRefresh: () async {
+                      final user = context.read<AuthProvider>().currentUser;
+                      if (user != null) {
+                        context.read<BillingProvider>().listenToOwnerBills(user.uid);
+                      }
+                    },
+                    child: bills.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              const SizedBox(height: 40),
+                              EmptyStateWidget(
+                                title: 'या महिन्यासाठी बिल उपलब्ध नाही',
+                                message: 'ग्राहकांचे महिने निवडून अचूक व पारदर्शक बिल तयार करण्यासाठी खालील बटनावर टॅप करा.',
+                                buttonText: 'महिने निवडून बिल बनवा',
+                                onButtonPressed: () => _openCreateBill(),
+                                icon: Icons.receipt_long_rounded,
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+                            itemCount: bills.length,
+                            itemBuilder: (ctx, index) {
+                              final bill = bills[index];
+                              return _buildBillCard(bill, isDark);
+                            },
+                          ),
+                  ),
           ),
         ],
       ),

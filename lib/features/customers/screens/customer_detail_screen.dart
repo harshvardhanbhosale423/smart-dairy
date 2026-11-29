@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:printing/printing.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -13,9 +15,12 @@ import '../../ledger/screens/customer_ledger_screen.dart';
 import '../../milk_entry/repositories/milk_entry_repository.dart';
 import '../../milk_entry/models/milk_entry_model.dart';
 import '../../milk_entry/screens/daily_milk_entry_screen.dart';
+import '../../payments/models/payment_model.dart';
 import '../../payments/screens/record_payment_screen.dart';
+import '../../settings/models/dairy_settings_model.dart';
 import '../../../core/services/app_launcher.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/pdf_service.dart';
 import '../../../core/services/whatsapp_service.dart';
 import '../../auth/providers/auth_provider.dart';
 
@@ -72,6 +77,142 @@ class CustomerDetailScreen extends StatelessWidget {
     }
   }
 
+  void _openStatementMonthDialog(BuildContext context, CustomerModel customer) {
+    int selectedMonth = DateTime.now().month;
+    int selectedYear = DateTime.now().year;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: const [
+              Icon(Icons.picture_as_pdf_rounded, color: AppColors.darkGreen),
+              SizedBox(width: 8),
+              Text('मासिक स्टेटमेंट PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('ग्राहक: ${customer.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 14),
+              const Text('महिना निवडा (Select Month):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedMonth,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: List.generate(12, (i) {
+                  final m = i + 1;
+                  final name = DateFormatter.marathiMonths[i];
+                  return DropdownMenuItem(value: m, child: Text('$name ($m)'));
+                }),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedMonth = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              const Text('वर्ष (Year):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedYear,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: [selectedYear - 1, selectedYear, selectedYear + 1].map((y) {
+                  return DropdownMenuItem(value: y, child: Text(y.toString()));
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedYear = val);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करा'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _downloadStatementPdf(context, customer, selectedYear, selectedMonth);
+              },
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: const Text('PDF तयार करा'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.darkGreen),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _downloadStatementPdf(BuildContext context, CustomerModel customer, int year, int month) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('मासिक खाते स्टेटमेंट PDF तयार होत आहे... 📄'), duration: Duration(seconds: 1)),
+    );
+
+    try {
+      final entries = await MilkEntryRepository().getCustomerEntriesForMonth(
+        customerId: customer.id,
+        year: year,
+        month: month,
+      );
+
+      final localDb = LocalDatabaseService();
+      final paymentList = localDb.query('payments', where: (p) {
+        if (p['customerId'] != customer.id) return false;
+        final dateVal = p['paymentDate'];
+        DateTime? d;
+        if (dateVal is Timestamp) {
+          d = dateVal.toDate();
+        } else if (dateVal is DateTime) {
+          d = dateVal;
+        } else if (dateVal is String) {
+          d = DateTime.tryParse(dateVal);
+        }
+        if (d == null) return false;
+        return d.year == year && d.month == month;
+      });
+
+      final payments = paymentList.map((d) => PaymentModel.fromMap(d, (d['id'] ?? '').toString())).toList();
+
+      final thisMonthCharges = entries.fold<double>(0.0, (s, e) => s + e.totalAmount);
+      final thisMonthPayments = payments.fold<double>(0.0, (s, p) => s + p.amount);
+      final opening = customer.currentBalance - thisMonthCharges + thisMonthPayments;
+
+      final user = context.read<AuthProvider>().currentUser;
+      final dairyMap = localDb.get('dairy_profiles', customer.ownerId) ??
+          (user != null ? localDb.get('dairy_profiles', user.uid) : null);
+      final dairy = DairySettingsModel.fromMap(dairyMap ?? {}, customer.ownerId);
+
+      final file = await PdfService.generateCustomerMonthlyStatementPdf(
+        customer: customer,
+        dairy: dairy,
+        year: year,
+        month: month,
+        monthEntries: entries,
+        monthPayments: payments,
+        previousBalance: opening > 0 ? opening : 0.0,
+      );
+
+      await Printing.sharePdf(bytes: await file.readAsBytes(), filename: 'Statement_${customer.name}_$year-$month.pdf');
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('स्टेटमेंट PDF तयार करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -89,6 +230,21 @@ class CustomerDetailScreen extends StatelessWidget {
         title: Text(currentCustomer.name),
         actions: [
           IconButton(
+            icon: const Icon(Icons.picture_as_pdf_rounded),
+            tooltip: 'मासिक स्टेटमेंट PDF',
+            onPressed: () => _openStatementMonthDialog(context, currentCustomer),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'रिफ्रेश करा',
+            onPressed: () {
+              final user = context.read<AuthProvider>().currentUser;
+              if (user != null) {
+                context.read<CustomerProvider>().listenToCustomers(user.uid);
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.edit_rounded),
             tooltip: context.tr('edit'),
             onPressed: () {
@@ -105,9 +261,17 @@ class CustomerDetailScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
+      body: RefreshIndicator(
+        onRefresh: () async {
+          final user = context.read<AuthProvider>().currentUser;
+          if (user != null) {
+            context.read<CustomerProvider>().listenToCustomers(user.uid);
+          }
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Outstanding Balance Banner
@@ -190,6 +354,23 @@ class CustomerDetailScreen extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _openStatementMonthDialog(context, currentCustomer),
+                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: AppColors.pureWhite),
+                      label: const Text(
+                        'मासिक खाते स्टेटमेंट PDF (Download Statement)',
+                        style: TextStyle(color: AppColors.pureWhite, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.pureWhite, width: 1.5),
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -305,7 +486,7 @@ class CustomerDetailScreen extends StatelessWidget {
                       onPressed: () {
                         final u = currentCustomer.username ?? currentCustomer.phone;
                         final p = currentCustomer.password ?? '123456';
-                        final msg = 'नमस्कार ${currentCustomer.name},\nस्मार्ट डेअरी ॲपमध्ये आपले स्वागत आहे! 🥛\n\nआपले लॉगिन तपशील:\nयुझरनेम: $u\nपासवर्ड: $p\n\nॲप डाऊनलोड करा:\nhttps://github.com/harshvardhanbhosale423/smart-dairy/releases/download/v1.0.6/app-release.apk';
+                        final msg = 'नमस्कार ${currentCustomer.name},\nस्मार्ट डेअरी ॲपमध्ये आपले स्वागत आहे! 🥛\n\nआपले लॉगिन तपशील:\nयुझरनेम: $u\nपासवर्ड: $p\n\nॲप डाऊनलोड करा:\nhttps://github.com/harshvardhanbhosale423/smart-dairy/releases/download/v1.0.7/app-release.apk';
                         AppLauncher.openWhatsApp(
                           context: context,
                           phone: currentCustomer.phone,
@@ -478,8 +659,9 @@ class CustomerDetailScreen extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
   Widget _infoRow({
     required IconData icon,

@@ -9,6 +9,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../auth/screens/login_screen.dart';
 import 'dairy_profile_screen.dart';
 import 'upi_settings_screen.dart';
+import 'backup_restore_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -93,6 +94,14 @@ class SettingsScreen extends StatelessWidget {
             subtitle: 'Configure UPI ID & QR Code',
             onTap: () {
               Navigator.push(context, MaterialPageRoute(builder: (_) => const UpiSettingsScreen()));
+            },
+          ),
+          _settingsTile(
+            icon: Icons.cloud_sync_rounded,
+            title: 'Data Backup & Restore / डेटा बॅकअप व रिस्टोअर',
+            subtitle: 'Export backup file or sync to Google Cloud',
+            onTap: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupRestoreScreen()));
             },
           ),
 

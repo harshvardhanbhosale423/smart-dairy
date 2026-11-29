@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:printing/printing.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -12,6 +14,11 @@ import '../providers/ledger_provider.dart';
 import '../../customers/models/customer_model.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../payments/screens/record_payment_screen.dart';
+import '../../payments/models/payment_model.dart';
+import '../../settings/models/dairy_settings_model.dart';
+import '../../milk_entry/repositories/milk_entry_repository.dart';
+import '../../../core/services/local_database_service.dart';
+import '../../../core/services/pdf_service.dart';
 
 class CustomerLedgerScreen extends StatefulWidget {
   final CustomerModel customer;
@@ -121,6 +128,142 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     );
   }
 
+  void _openStatementMonthDialog() {
+    int selectedMonth = DateTime.now().month;
+    int selectedYear = DateTime.now().year;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: const [
+              Icon(Icons.picture_as_pdf_rounded, color: AppColors.darkGreen),
+              SizedBox(width: 8),
+              Text('मासिक स्टेटमेंट PDF', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('ग्राहक: ${widget.customer.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 14),
+              const Text('महिना निवडा (Select Month):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedMonth,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: List.generate(12, (i) {
+                  final m = i + 1;
+                  final name = DateFormatter.marathiMonths[i];
+                  return DropdownMenuItem(value: m, child: Text('$name ($m)'));
+                }),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedMonth = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              const Text('वर्ष (Year):', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int>(
+                value: selectedYear,
+                decoration: InputDecoration(
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                items: [selectedYear - 1, selectedYear, selectedYear + 1].map((y) {
+                  return DropdownMenuItem(value: y, child: Text(y.toString()));
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) setDialogState(() => selectedYear = val);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करा'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _downloadStatementPdf(selectedYear, selectedMonth);
+              },
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: const Text('PDF तयार करा'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.darkGreen),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _downloadStatementPdf(int year, int month) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('मासिक खाते स्टेटमेंट PDF तयार होत आहे... 📄'), duration: Duration(seconds: 1)),
+    );
+
+    try {
+      final entries = await MilkEntryRepository().getCustomerEntriesForMonth(
+        customerId: widget.customer.id,
+        year: year,
+        month: month,
+      );
+
+      final localDb = LocalDatabaseService();
+      final paymentList = localDb.query('payments', where: (p) {
+        if (p['customerId'] != widget.customer.id) return false;
+        final dateVal = p['paymentDate'];
+        DateTime? d;
+        if (dateVal is Timestamp) {
+          d = dateVal.toDate();
+        } else if (dateVal is DateTime) {
+          d = dateVal;
+        } else if (dateVal is String) {
+          d = DateTime.tryParse(dateVal);
+        }
+        if (d == null) return false;
+        return d.year == year && d.month == month;
+      });
+
+      final payments = paymentList.map((d) => PaymentModel.fromMap(d, (d['id'] ?? '').toString())).toList();
+
+      final thisMonthCharges = entries.fold<double>(0.0, (s, e) => s + e.totalAmount);
+      final thisMonthPayments = payments.fold<double>(0.0, (s, p) => s + p.amount);
+      final opening = widget.customer.currentBalance - thisMonthCharges + thisMonthPayments;
+
+      final user = context.read<AuthProvider>().currentUser;
+      final dairyMap = localDb.get('dairy_profiles', widget.customer.ownerId) ??
+          (user != null ? localDb.get('dairy_profiles', user.uid) : null);
+      final dairy = DairySettingsModel.fromMap(dairyMap ?? {}, widget.customer.ownerId);
+
+      final file = await PdfService.generateCustomerMonthlyStatementPdf(
+        customer: widget.customer,
+        dairy: dairy,
+        year: year,
+        month: month,
+        monthEntries: entries,
+        monthPayments: payments,
+        previousBalance: opening > 0 ? opening : 0.0,
+      );
+
+      await Printing.sharePdf(bytes: await file.readAsBytes(), filename: 'Statement_${widget.customer.name}_$year-$month.pdf');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('स्टेटमेंट PDF तयार करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -133,6 +276,16 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       appBar: AppBar(
         title: Text('${widget.customer.name} - ${context.tr('ledger')}'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.picture_as_pdf_rounded),
+            tooltip: 'मासिक स्टेटमेंट PDF',
+            onPressed: _openStatementMonthDialog,
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'रिफ्रेश करा',
+            onPressed: () => context.read<LedgerProvider>().listenToCustomerLedger(widget.customer.id),
+          ),
           IconButton(
             icon: const Icon(Icons.tune_rounded),
             tooltip: 'Add Adjustment',
@@ -239,20 +392,32 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           Expanded(
             child: ledgerProvider.isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : transactions.isEmpty
-                    ? EmptyStateWidget(
-                        title: 'No Ledger Entries Yet',
-                        message: 'या ग्राहकाचे अद्याप कोणतेही व्यवहार झालेले नाहीत.\nदूध नोंद झाल्यावर किंवा पेमेंट जमा झाल्यावर आपोआप खतावणी तयार होते.',
-                        icon: Icons.menu_book_rounded,
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: transactions.length,
-                        itemBuilder: (ctx, index) {
-                          final item = transactions[index];
-                          return _buildLedgerCard(item, isDark);
-                        },
-                      ),
+                : RefreshIndicator(
+                    onRefresh: () async {
+                      context.read<LedgerProvider>().listenToCustomerLedger(widget.customer.id);
+                    },
+                    child: transactions.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 60),
+                              EmptyStateWidget(
+                                title: 'No Ledger Entries Yet',
+                                message: 'या ग्राहकाचे अद्याप कोणतेही व्यवहार झालेले नाहीत.\nदूध नोंद झाल्यावर किंवा पेमेंट जमा झाल्यावर आपोआप खतावणी तयार होते.',
+                                icon: Icons.menu_book_rounded,
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.all(16),
+                            itemCount: transactions.length,
+                            itemBuilder: (ctx, index) {
+                              final item = transactions[index];
+                              return _buildLedgerCard(item, isDark);
+                            },
+                          ),
+                  ),
           ),
         ],
       ),

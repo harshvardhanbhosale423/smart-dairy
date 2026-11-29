@@ -243,6 +243,16 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           ),
           actions: [
             IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              tooltip: 'रिफ्रेश करा',
+              onPressed: () {
+                final user = context.read<AuthProvider>().currentUser;
+                if (user != null) {
+                  context.read<CustomerProvider>().listenToCustomers(user.uid);
+                }
+              },
+            ),
+            IconButton(
               icon: const Icon(Icons.person_add_rounded),
               tooltip: context.tr('add_customer'),
               onPressed: () {
@@ -354,19 +364,32 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
         Expanded(
           child: customerProvider.isLoading
               ? const Center(child: CircularProgressIndicator())
-              : customers.isEmpty
-                  ? Center(
-                      child: EmptyStateWidget(
-                        title: context.tr('no_data'),
-                        message: 'नवीन ग्राहक जोडण्यासाठी खालील बटनावर दाबा',
-                        icon: Icons.people_outline_rounded,
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: customers.length,
-                      padding: const EdgeInsets.only(bottom: 80),
-                      itemBuilder: (ctx, i) => _buildCustomerCard(customers[i], isDark),
-                    ),
+              : RefreshIndicator(
+                  onRefresh: () async {
+                    final user = context.read<AuthProvider>().currentUser;
+                    if (user != null) {
+                      context.read<CustomerProvider>().listenToCustomers(user.uid);
+                    }
+                  },
+                  child: customers.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            const SizedBox(height: 60),
+                            EmptyStateWidget(
+                              title: context.tr('no_data'),
+                              message: 'नवीन ग्राहक जोडण्यासाठी खालील बटनावर दाबा',
+                              icon: Icons.people_outline_rounded,
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemCount: customers.length,
+                          padding: const EdgeInsets.only(bottom: 80),
+                          itemBuilder: (ctx, i) => _buildCustomerCard(customers[i], isDark),
+                        ),
+                ),
         ),
       ],
     );
@@ -375,22 +398,32 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   Widget _buildPendingApprovalsTab(AuthProvider authProvider, bool isDark) {
     final pending = authProvider.pendingApprovals;
 
-    if (pending.isEmpty) {
-      return const Center(
-        child: EmptyStateWidget(
-          title: 'कोणतीही प्रलंबित मंजुरी नाही',
-          message: 'जेव्हा ग्राहक ॲपवरून स्वतःचे खाते नोंदवतील, तेव्हा ते अर्ज येथे दिसतील.',
-          icon: Icons.check_circle_outline_rounded,
-        ),
-      );
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      itemCount: pending.length,
-      itemBuilder: (ctx, i) {
-        final user = pending[i];
-        return Card(
+    return RefreshIndicator(
+      onRefresh: () async {
+        final user = context.read<AuthProvider>().currentUser;
+        if (user != null) {
+          authProvider.listenToPendingApprovals(user.uid);
+        }
+      },
+      child: pending.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 60),
+                EmptyStateWidget(
+                  title: 'कोणतीही प्रलंबित मंजुरी नाही',
+                  message: 'जेव्हा ग्राहक ॲपवरून स्वतःचे खाते नोंदवतील, तेव्हा ते अर्ज येथे दिसतील.',
+                  icon: Icons.check_circle_outline_rounded,
+                ),
+              ],
+            )
+          : ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              itemCount: pending.length,
+              itemBuilder: (ctx, i) {
+                final user = pending[i];
+                return Card(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
@@ -477,8 +510,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           ),
         );
       },
-    );
-  }
+    ),
+  );
+}
 
   Widget _buildFilterChip(String value, String label, CustomerProvider provider) {
     final isSelected = provider.statusFilter == value;
