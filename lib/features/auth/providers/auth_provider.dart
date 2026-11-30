@@ -235,19 +235,18 @@ class AuthProvider extends ChangeNotifier {
   Future<bool> deleteAccount() async {
     if (_currentUser == null) return false;
     _approvalsSubscription?.cancel();
-    _isLoading = true;
+    _status = AuthStatus.authenticating;
     notifyListeners();
     try {
       await _authService.deleteAccount(_currentUser!);
       _currentUser = null;
       _status = AuthStatus.unauthenticated;
       _pendingApprovals = [];
-      _isLoading = false;
       notifyListeners();
       return true;
     } catch (e) {
       _errorMessage = e.toString();
-      _isLoading = false;
+      _status = AuthStatus.error;
       notifyListeners();
       return false;
     }
