@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/payment_model.dart';
 import '../../../core/services/local_database_service.dart';
@@ -122,22 +123,12 @@ class PaymentRepository {
       'transactionDate': now,
     });
 
-    if (billId != null && billId.isNotEmpty) {
-      final billDoc = _localDb.get('monthly_bills', billId);
-      if (billDoc != null) {
-        final currentPaid = (billDoc['paidAmount'] ?? 0.0).toDouble();
-        final finalPayable = (billDoc['finalPayable'] ?? 0.0).toDouble();
-        final newPaid = currentPaid + amount;
-        final remaining = finalPayable - newPaid;
-        final newStatus = remaining <= 0 ? 'PAID' : 'PARTIALLY PAID';
-
-        await _localDb.update('monthly_bills', billId, {
-          'paidAmount': newPaid,
-          'status': newStatus,
-          'updatedAt': Timestamp.now(),
-        });
-      }
-    }
+    // 1.5 Update monthly bill (local & cloud)
+    await _applyPaymentToBill(
+      billId: billId,
+      customerId: customerId,
+      amount: amount,
+    );
 
     // 2. Safe cloud sync
     try {
@@ -174,6 +165,68 @@ class PaymentRepository {
         });
       });
     } catch (_) {}
+  }
+
+  /// Helper: Atomically apply payment to target bill (or oldest pending bill) locally and in cloud
+  Future<void> _applyPaymentToBill({
+    required String? billId,
+    required String customerId,
+    required double amount,
+  }) async {
+    String? targetBillId = billId;
+    if (targetBillId == null || targetBillId.isEmpty) {
+      final pendingBills = _localDb.query(
+        'monthly_bills',
+        where: (b) =>
+            b['customerId'] == customerId &&
+            (b['status'] == 'UNPAID' || b['status'] == 'PARTIALLY PAID'),
+      );
+      if (pendingBills.isNotEmpty) {
+        pendingBills.sort((a, b) =>
+            (a['yearMonth'] ?? '').toString().compareTo((b['yearMonth'] ?? '').toString()));
+        targetBillId = (pendingBills.first['id'] ?? '').toString();
+      }
+    }
+
+    if (targetBillId != null && targetBillId.isNotEmpty) {
+      final billDoc = _localDb.get('monthly_bills', targetBillId);
+      if (billDoc != null) {
+        final currentCharges = (billDoc['currentMonthMilkCharges'] ?? 0.0).toDouble();
+        final prevBal = (billDoc['previousBalance'] ?? 0.0).toDouble();
+        final totalBillCharges = currentCharges + prevBal;
+
+        final currentPaid = (billDoc['paidAmount'] ?? 0.0).toDouble();
+        final newPaid = currentPaid + amount;
+        final remaining = totalBillCharges - newPaid;
+        final newStatus = remaining <= 0 ? 'PAID' : 'PARTIALLY PAID';
+        final newFinalPayable = remaining > 0 ? remaining : 0.0;
+
+        final updateData = {
+          'paidAmount': newPaid,
+          'finalPayable': newFinalPayable,
+          'status': newStatus,
+          'updatedAt': Timestamp.now(),
+        };
+
+        // 1. Local update
+        await _localDb.update('monthly_bills', targetBillId, updateData);
+
+        // 2. Cloud Firestore update
+        try {
+          await _firestore.collection('monthly_bills').doc(targetBillId).set(
+            {
+              'paidAmount': newPaid,
+              'finalPayable': newFinalPayable,
+              'status': newStatus,
+              'updatedAt': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true),
+          );
+        } catch (e) {
+          debugPrint('Firestore bill payment sync error: $e');
+        }
+      }
+    }
   }
 
   /// Owner approves a pending payment intent after bank check
@@ -216,6 +269,13 @@ class PaymentRepository {
       'notes': 'Online UPI Payment verified by owner (Ref: ${payment.transactionRef})',
       'transactionDate': DateTime.now(),
     });
+
+    // 1.5 Update monthly bill (local & cloud)
+    await _applyPaymentToBill(
+      billId: payment.billId,
+      customerId: payment.customerId,
+      amount: payment.amount,
+    );
 
     // 2. Cloud sync
     try {

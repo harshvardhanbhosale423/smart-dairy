@@ -37,9 +37,11 @@ class UpiPaymentScreen extends StatefulWidget {
 class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
   final _txnIdController = TextEditingController();
   final _notesController = TextEditingController();
+  final _amountController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
   bool _isSubmitting = false;
+  late double _currentPayableAmount;
   late String _activeUpiId;
   late String _activeDairyName;
   String _ownerPhone = '';
@@ -47,6 +49,8 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
   @override
   void initState() {
     super.initState();
+    _currentPayableAmount = widget.payableAmount;
+    _amountController.text = widget.payableAmount > 0 ? widget.payableAmount.toStringAsFixed(0) : '0';
     _activeUpiId = widget.ownerUpiId.trim();
     _activeDairyName = widget.dairyName.trim();
     _resolveRealOwnerDetails();
@@ -87,6 +91,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
   void dispose() {
     _txnIdController.dispose();
     _notesController.dispose();
+    _amountController.dispose();
     super.dispose();
   }
 
@@ -96,7 +101,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
     return UpiService.buildUpiUri(
       upiId: _activeUpiId,
       payeeName: _activeDairyName,
-      amount: widget.payableAmount,
+      amount: _currentPayableAmount,
       transactionNote: 'Milk-${widget.customer.name}',
     );
   }
@@ -129,7 +134,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
     final success = await UpiService.launchSpecificApp(
       upiId: _activeUpiId,
       payeeName: _activeDairyName,
-      amount: widget.payableAmount,
+      amount: _currentPayableAmount,
       transactionNote: 'Milk-${widget.customer.name}',
       appScheme: appScheme,
     );
@@ -157,7 +162,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
       customerPhone: widget.customer.phone,
       customerUserId: widget.customer.userId,
       billId: widget.bill?.id,
-      amount: widget.payableAmount,
+      amount: _currentPayableAmount,
       transactionRef: _txnIdController.text.trim(),
       notes: _notesController.text.trim(),
     );
@@ -213,17 +218,65 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
               child: Column(
                 children: [
                   Text(
-                    'Total Payable Amount / भरावयाची रक्कम',
+                    'भरावयाची रक्कम (Payable Amount):',
                     style: TextStyle(fontSize: 12, color: isDark ? AppColors.textLight : AppColors.textMuted),
                   ),
                   const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppColors.darkBackground : AppColors.pureWhite,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.primaryGreen.withOpacity(0.5)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text(
+                          '₹ ',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.darkGreen,
+                          ),
+                        ),
+                        IntrinsicWidth(
+                          child: TextFormField(
+                            controller: _amountController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.darkGreen,
+                              letterSpacing: -0.5,
+                            ),
+                            textAlign: TextAlign.center,
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              isDense: true,
+                            ),
+                            onChanged: (val) {
+                              final parsed = double.tryParse(val.trim());
+                              if (parsed != null && parsed > 0) {
+                                setState(() => _currentPayableAmount = parsed);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
                   Text(
-                    CurrencyFormatter.format(widget.payableAmount),
-                    style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.darkGreen,
-                      letterSpacing: -0.5,
+                    widget.payableAmount > _currentPayableAmount
+                        ? 'अंशतः पेमेंट (एकूण येणे बाकी: ${CurrencyFormatter.format(widget.payableAmount)})'
+                        : 'टीप: आवश्यकतेनुसार रक्कम बदलून अंशतः पेमेंट (Partial Pay) करू शकता.',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: widget.payableAmount > _currentPayableAmount ? AppColors.warning : AppColors.textMuted,
                     ),
                   ),
                   const SizedBox(height: 10),

@@ -71,43 +71,10 @@ class LocalDatabaseService {
     }
   }
 
-  /// Pre-seed default owner and dairy profile so app is ready out of the box
+  /// Pre-seed empty collections so app is clean and ready for delivery
   Future<void> _seedDefaultData() async {
-    const defaultOwnerId = 'owner_default_1';
-
-    // 1. Default Dairy Profile
-    _data['dairy_profiles'] = {
-      defaultOwnerId: {
-        'id': defaultOwnerId,
-        'ownerId': defaultOwnerId,
-        'dairyName': 'भोसले दूध डेअरी (Smart Dairy)',
-        'ownerName': 'हर्षवर्धन भोसले',
-        'ownerPhone': '9822000000',
-        'ownerUpiId': '',
-        'accountHolderName': 'हर्षवर्धन भोसले',
-        'cowsOwned': 10,
-        'defaultMilkRate': 60.0,
-        'address': 'पुणे, महाराष्ट्र',
-        'createdAt': Timestamp.now(),
-        'updatedAt': Timestamp.now(),
-      }
-    };
-
-    // 2. Default Owner User
-    _data['users'] = {
-      defaultOwnerId: {
-        'uid': defaultOwnerId,
-        'phone': '9822000000',
-        'username': 'harshvardhan',
-        'password': 'password123',
-        'role': 'owner',
-        'status': 'approved',
-        'name': 'हर्षवर्धन भोसले',
-        'dairyId': defaultOwnerId,
-        'createdAt': Timestamp.now(),
-      }
-    };
-
+    _data['dairy_profiles'] = {};
+    _data['users'] = {};
     _data['customers'] = {};
     _data['milk_entries'] = {};
     _data['customer_ledgers'] = {};
@@ -115,6 +82,14 @@ class LocalDatabaseService {
     _data['payments'] = {};
     _data['expenses'] = {};
     _data['audit_logs'] = {};
+  }
+
+  /// Reset all local database collections for a fresh start / delivery
+  Future<void> clearAllData() async {
+    _data.forEach((colKey, colMap) {
+      colMap.clear();
+    });
+    await _persistToDisk();
   }
 
   /// Persist entire database asynchronously to local disk

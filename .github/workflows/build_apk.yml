@@ -64,15 +64,15 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          tag_name: v1.0.7
-          name: "Smart Dairy v1.0.7 - Customer Statement PDF, Advance Backup & Restore, Owner Branding & Pull-to-Refresh"
+          tag_name: v1.0.8
+          name: "Smart Dairy v1.0.8 - Partially Paid Customer Dashboard Fix, Clean Delivery Reset & Powered By HD"
           body: |
-            Smart Dairy Android APK v1.0.7 release with new features & improvements:
-            1. Customer Monthly Account Statement in PDF format with itemized daily entries, payments, and Devanagari typography
-            2. Removed running balance from daily milk entry SMS/WhatsApp notification
-            3. Advance Data Backup & Restore: 1-click Google Cloud sync, export to JSON file, and restore from backup
-            4. Prominent Dairy & Owner Branding displayed for anyone installing/opening the APK
-            5. Pull-to-refresh (RefreshIndicator) & refresh buttons added across all key screens
+            Smart Dairy Android APK v1.0.8 release:
+            1. Fixed partially paid bills and customer dashboard synchronization (both in local storage and Cloud Firestore)
+            2. Customer can now make partial UPI payments with an editable amount field
+            3. Clean white-label login screen with "✔ Smart Dairy" branding
+            4. Added "Powered By HD" branding at the bottom of the login screen
+            5. Reset dummy/seed test data for end-user public delivery
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

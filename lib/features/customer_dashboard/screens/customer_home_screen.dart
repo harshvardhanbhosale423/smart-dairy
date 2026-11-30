@@ -210,11 +210,17 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         _ownerPhone = (dairyMap['ownerPhone'] ?? '').toString();
       }
 
-      final now = DateTime.now();
-      final ym = DateFormatter.toYearMonthKey(now);
-      final bills = localDb.query('monthly_bills', where: (b) => b['customerId'] == _customer!.id && b['yearMonth'] == ym);
-      if (bills.isNotEmpty) {
-        _latestBill = MonthlyBillModel.fromMap(bills.first, (bills.first['id'] ?? '').toString());
+      final allCustBills = localDb.query('monthly_bills', where: (b) => b['customerId'] == _customer!.id);
+      if (allCustBills.isNotEmpty) {
+        final parsed = allCustBills
+            .map((b) => MonthlyBillModel.fromMap(b, (b['id'] ?? '').toString()))
+            .toList();
+        parsed.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
+        // Prioritize any partially paid or unpaid bill, else pick latest
+        _latestBill = parsed.firstWhere(
+          (b) => b.isPartial || b.isUnpaid,
+          orElse: () => parsed.first,
+        );
       }
 
       final entries = localDb.query('milk_entries', where: (e) => e['customerId'] == _customer!.id);
@@ -243,18 +249,24 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           _ownerPhone = d['ownerPhone'] ?? '';
         }
 
-        // 3. Fetch Latest Bill
-        final now = DateTime.now();
-        final ym = DateFormatter.toYearMonthKey(now);
+        // 3. Fetch Latest / Active Bill from Cloud
         final billSnap = await db
             .collection('monthly_bills')
             .where('customerId', isEqualTo: _customer!.id)
-            .where('yearMonth', isEqualTo: ym)
-            .limit(1)
             .get();
 
         if (billSnap.docs.isNotEmpty) {
-          _latestBill = MonthlyBillModel.fromMap(billSnap.docs.first.data(), billSnap.docs.first.id);
+          final cloudBills = billSnap.docs
+              .map((d) => MonthlyBillModel.fromMap(d.data(), d.id))
+              .toList();
+          cloudBills.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
+          _latestBill = cloudBills.firstWhere(
+            (b) => b.isPartial || b.isUnpaid,
+            orElse: () => cloudBills.first,
+          );
+          for (final b in cloudBills) {
+            await localDb.set('monthly_bills', b.id, b.toMap());
+          }
         }
 
         // 4. Fetch Last Milk Entry
@@ -494,10 +506,22 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 ),
                 MetricCard(
                   title: 'Current Bill Status',
-                  value: _latestBill?.status ?? 'No Bill',
-                  subtitle: CurrencyFormatter.format(_latestBill?.finalPayable ?? 0.0),
+                  value: _latestBill != null
+                      ? (_latestBill!.isPaid
+                          ? 'PAID'
+                          : (_latestBill!.isPartial ? 'PARTIAL' : 'UNPAID'))
+                      : 'No Bill',
+                  subtitle: _latestBill != null
+                      ? (_latestBill!.isPaid
+                          ? 'पूर्ण भरले'
+                          : (_latestBill!.isPartial
+                              ? 'बाकी: ${CurrencyFormatter.format(_latestBill!.finalPayable)}'
+                              : CurrencyFormatter.format(_latestBill!.finalPayable)))
+                      : '0.00',
                   icon: Icons.receipt_long_rounded,
-                  iconColor: _latestBill?.isPaid == true ? AppColors.success : AppColors.error,
+                  iconColor: _latestBill?.isPaid == true
+                      ? AppColors.success
+                      : (_latestBill?.isPartial == true ? AppColors.goldenYellow : AppColors.error),
                   onTap: () {
                     if (widget.onNavigateTab != null) widget.onNavigateTab!(2);
                   },

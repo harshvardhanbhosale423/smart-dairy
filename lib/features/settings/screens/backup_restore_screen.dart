@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/backup_service.dart';
+import '../../../core/services/local_database_service.dart';
 import '../../../core/widgets/confirmation_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 
@@ -214,6 +215,45 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         ],
       ),
     );
+  }
+
+  void _resetAllData() async {
+    final confirmed = await ConfirmationDialog.show(
+      context: context,
+      title: 'सर्व डेटा रिसेट करा (Reset All Data)?',
+      message: 'तुम्हाला खरोखर सर्व जुना डेमो / टेस्ट डेटा कायमचा हटवायचा आहे का? ही कृती पूर्ववत करता येणार नाही.\n(नवीन डेअरी सुरू करण्यासाठी उपयुक्त)',
+      confirmText: 'होय, रिसेट करा',
+      cancelText: 'रद्द करा',
+      isDestructive: true,
+    );
+
+    if (confirmed == true && mounted) {
+      setState(() {
+        _isProcessing = true;
+        _processMessage = 'सर्व डेटा रिसेट होत आहे...';
+      });
+
+      try {
+        await LocalDatabaseService().clearAllData();
+        await _loadStats();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('सर्व डेटा यशस्वीरीत्या रिसेट झाला आहे!'),
+              backgroundColor: AppColors.success,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('रिसेट करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _isProcessing = false);
+      }
+    }
   }
 
   @override
@@ -466,6 +506,52 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                           child: Text(
                             'महत्त्वाची टीप: ॲप डिलीट करण्यापूर्वी किंवा दर आठवड्याला "बॅकअप फाईल डाऊनलोड / शेअर करा" बटणावर टॅप करून फाईल Google Drive किंवा WhatsApp वर सुरक्षित ठेवत जा.',
                             style: TextStyle(fontSize: 11.5, color: Colors.black87),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Danger zone: Reset All Data for new delivery
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.error.withOpacity(0.3)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: const [
+                            Icon(Icons.delete_forever_rounded, color: AppColors.error, size: 20),
+                            SizedBox(width: 8),
+                            Text(
+                              'सर्व ॲप डेटा रिसेट करा (Reset All Data)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.error,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'नवीन डेअरीसाठी जुना डेमो किंवा टेस्ट डेटा पुसून ॲप स्वच्छ करायचे असल्यास खालील बटण वापरा.',
+                          style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: _resetAllData,
+                          icon: const Icon(Icons.restart_alt_rounded, size: 18, color: AppColors.error),
+                          label: const Text('संपूर्ण डेटा रिसेट करा (Clear All)', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: AppColors.error),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                         ),
                       ],

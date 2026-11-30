@@ -262,6 +262,20 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
+                ] else ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.softCream,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.goldenYellow),
+                    ),
+                    child: const Text(
+                      'अद्याप कोणतीही डेअरी नोंदणीकृत नाही. कृपया आधी डेअरी मालक नोंदणी करा किंवा आपल्या डेअरी मालकाशी संपर्क साधा.',
+                      style: TextStyle(fontSize: 12, color: AppColors.darkGreen, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                 ],
 
                 // Milk Quotas

@@ -334,4 +334,17 @@ class BillingRepository {
       return bills;
     });
   }
+
+  /// Sync latest customer bills from Cloud Firestore to localDb
+  Future<void> refreshCustomerBills(String customerId) async {
+    try {
+      final snap = await _firestore
+          .collection('monthly_bills')
+          .where('customerId', isEqualTo: customerId)
+          .get();
+      for (final doc in snap.docs) {
+        await _localDb.set('monthly_bills', doc.id, doc.data());
+      }
+    } catch (_) {}
+  }
 }

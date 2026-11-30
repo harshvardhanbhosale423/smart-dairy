@@ -31,41 +31,11 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   LockoutStatus? _lockoutStatus;
   Timer? _countdownTimer;
-  String _dairyName = 'भोसले दूध डेअरी (Smart Dairy)';
-  String _ownerName = 'हर्षवर्धन भोसले';
-
   @override
   void initState() {
     super.initState();
-    _loadDairyBranding();
     _checkLockout();
     _identifierController.addListener(_onIdentifierChanged);
-  }
-
-  void _loadDairyBranding() async {
-    final localDb = LocalDatabaseService();
-    final profiles = localDb.getAll('dairy_profiles');
-    if (profiles.isNotEmpty) {
-      final p = profiles.first;
-      if (mounted) {
-        setState(() {
-          _dairyName = (p['dairyName'] ?? 'भोसले दूध डेअरी').toString();
-          _ownerName = (p['ownerName'] ?? p['name'] ?? 'हर्षवर्धन भोसले').toString();
-        });
-      }
-    }
-
-    try {
-      final snap = await FirebaseFirestore.instance.collection('dairy_profiles').limit(1).get();
-      if (snap.docs.isNotEmpty && mounted) {
-        final d = snap.docs.first.data();
-        setState(() {
-          _dairyName = (d['dairyName'] ?? _dairyName).toString();
-          _ownerName = (d['ownerName'] ?? d['name'] ?? _ownerName).toString();
-        });
-        await localDb.set('dairy_profiles', snap.docs.first.id, d);
-      }
-    } catch (_) {}
   }
 
   void _onIdentifierChanged() {
@@ -260,30 +230,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: AppColors.darkGreen.withOpacity(0.35)),
                   ),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.verified_rounded, size: 16, color: AppColors.darkGreen),
-                          const SizedBox(width: 6),
-                          Text(
-                            _dairyName,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: AppColors.darkGreen),
-                          ),
-                        ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(Icons.verified_rounded, size: 16, color: AppColors.darkGreen),
+                      SizedBox(width: 6),
+                      Text(
+                        'Smart Dairy',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: AppColors.darkGreen),
                       ),
-                      if (_ownerName.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'डेअरी मालक: $_ownerName',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? Colors.white70 : AppColors.textDark,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -522,7 +477,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     color: isDark ? Colors.white54 : AppColors.secondaryText,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+                Text(
+                  'Powered By HD',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.6,
+                    color: isDark ? Colors.white60 : AppColors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 14),
               ],
             ),
           ),
