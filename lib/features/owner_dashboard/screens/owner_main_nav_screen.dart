@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
+import '../providers/dashboard_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import 'owner_home_screen.dart';
 import '../../customers/screens/customer_list_screen.dart';
 import '../../milk_entry/screens/daily_milk_entry_screen.dart';
@@ -19,6 +22,12 @@ class _OwnerMainNavScreenState extends State<OwnerMainNavScreen> {
 
   void _onTabSelected(int index) {
     setState(() => _currentIndex = index);
+    if (index == 0) {
+      final user = context.read<AuthProvider>().currentUser;
+      if (user != null) {
+        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+      }
+    }
   }
 
   @override

@@ -156,6 +156,33 @@ class MilkEntryRepository {
       'updatedAt': Timestamp.now(),
     });
 
+    // Reconcile any existing bill that includes this month
+    final ym = '${entry.date.year}-${entry.date.month.toString().padLeft(2, '0')}';
+    final existingBills = _localDb.query('monthly_bills', where: (b) => b['customerId'] == entry.customerId && (b['yearMonth'] == ym || b['yearMonth'].toString().contains(ym)));
+    for (final billDoc in existingBills) {
+      final bId = (billDoc['id'] ?? '').toString();
+      final currentCharges = (billDoc['currentMonthMilkCharges'] ?? 0.0).toDouble() - entry.totalAmount;
+      final prevBal = (billDoc['previousBalance'] ?? 0.0).toDouble();
+      final paid = (billDoc['paidAmount'] ?? 0.0).toDouble();
+      final finalPayable = (prevBal + (currentCharges > 0 ? currentCharges : 0.0) - paid);
+      final newPayable = finalPayable > 0 ? finalPayable : 0.0;
+      final newStatus = newPayable <= 0 ? 'PAID' : (paid > 0 ? 'PARTIALLY PAID' : 'UNPAID');
+      await _localDb.update('monthly_bills', bId, {
+        'currentMonthMilkCharges': currentCharges > 0 ? currentCharges : 0.0,
+        'finalPayable': newPayable,
+        'status': newStatus,
+        'updatedAt': Timestamp.now(),
+      });
+      try {
+        await _firestore.collection('monthly_bills').doc(bId).update({
+          'currentMonthMilkCharges': currentCharges > 0 ? currentCharges : 0.0,
+          'finalPayable': newPayable,
+          'status': newStatus,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+    }
+
     // 2. Cloud sync in background
     try {
       final db = _firestore;

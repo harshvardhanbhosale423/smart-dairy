@@ -13,6 +13,7 @@ import '../repositories/billing_repository.dart';
 import '../../auth/providers/auth_provider.dart';
 import 'bill_detail_screen.dart';
 import 'create_custom_bill_screen.dart';
+import '../../owner_dashboard/providers/dashboard_provider.dart';
 
 class MonthlyBillsScreen extends StatefulWidget {
   const MonthlyBillsScreen({super.key});
@@ -72,6 +73,7 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
       final user = context.read<AuthProvider>().currentUser;
       if (user != null && mounted) {
         context.read<BillingProvider>().listenToOwnerBills(user.uid);
+        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('बिल यशस्वीरित्या हटवले!'), backgroundColor: AppColors.success),
         );
@@ -95,10 +97,13 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'रिफ्रेश करा',
-            onPressed: () {
+            onPressed: () async {
               final user = context.read<AuthProvider>().currentUser;
               if (user != null) {
-                context.read<BillingProvider>().listenToOwnerBills(user.uid);
+                await context.read<DashboardProvider>().refreshFullData(user.uid);
+                if (context.mounted) {
+                  context.read<BillingProvider>().listenToOwnerBills(user.uid);
+                }
               }
             },
           ),
@@ -186,7 +191,10 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
                     onRefresh: () async {
                       final user = context.read<AuthProvider>().currentUser;
                       if (user != null) {
-                        context.read<BillingProvider>().listenToOwnerBills(user.uid);
+                        await context.read<DashboardProvider>().refreshFullData(user.uid);
+                        if (context.mounted) {
+                          context.read<BillingProvider>().listenToOwnerBills(user.uid);
+                        }
                       }
                     },
                     child: bills.isEmpty

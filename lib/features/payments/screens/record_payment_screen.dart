@@ -10,6 +10,8 @@ import '../providers/payment_provider.dart';
 import '../../customers/models/customer_model.dart';
 import '../../customers/providers/customer_provider.dart';
 import '../../billing/models/monthly_bill_model.dart';
+import '../../billing/providers/billing_provider.dart';
+import '../../owner_dashboard/providers/dashboard_provider.dart';
 import '../../auth/providers/auth_provider.dart';
 
 class RecordPaymentScreen extends StatefulWidget {
@@ -86,6 +88,12 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
     );
 
     if (success && mounted) {
+      final user = context.read<AuthProvider>().currentUser;
+      if (user != null) {
+        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+        context.read<CustomerProvider>().listenToCustomers(user.uid);
+        context.read<BillingProvider>().listenToOwnerBills(user.uid);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('पेमेंट जमा नोंद यशस्वी झाली! / Received ${CurrencyFormatter.format(amount)}'),

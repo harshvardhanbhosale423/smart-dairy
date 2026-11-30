@@ -14,6 +14,7 @@ import '../providers/milk_entry_provider.dart';
 import '../../customers/models/customer_model.dart';
 import '../../customers/providers/customer_provider.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../owner_dashboard/providers/dashboard_provider.dart';
 import 'quick_batch_entry_screen.dart';
 import '../../../core/services/sms_service.dart';
 import '../../../core/services/local_database_service.dart';
@@ -193,6 +194,10 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
           duration: Duration(seconds: 3),
         ),
       );
+      if (mounted) {
+        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+        context.read<CustomerProvider>().listenToCustomers(user.uid);
+      }
       _notesController.clear();
     } else if (entryProvider.errorMessage != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -530,6 +535,11 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
                               );
                               if (confirm == true) {
                                 await entryProvider.deleteEntry(e);
+                                final user = context.read<AuthProvider>().currentUser;
+                                if (user != null && mounted) {
+                                  context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+                                  context.read<CustomerProvider>().listenToCustomers(user.uid);
+                                }
                               }
                             },
                           ),

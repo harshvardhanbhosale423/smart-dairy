@@ -163,7 +163,8 @@ class BillingRepository {
       previousBalance = prevBill.finalPayable;
     } else {
       final thisMonthTotal = entries.fold<double>(0.0, (s, e) => s + e.totalAmount);
-      final opening = customer.currentBalance - thisMonthTotal;
+      final thisMonthPaid = payments.fold<double>(0.0, (s, p) => s + (p.isPaid ? p.amount : 0.0));
+      final opening = customer.currentBalance - thisMonthTotal + thisMonthPaid;
       previousBalance = opening > 0 ? opening : 0.0;
     }
 
@@ -226,10 +227,14 @@ class BillingRepository {
     } else {
       final first = selectedMonths.first.monthNameMr;
       final last = selectedMonths.last.monthNameMr;
-      ymTitle = '$first ते $last';
+      final firstYm = selectedMonths.first.yearMonth;
+      final lastYm = selectedMonths.last.yearMonth;
+      ymTitle = '$first ते $last ($firstYm - $lastYm)';
     }
 
-    final billDocId = 'bill_${customer.id}_${DateTime.now().millisecondsSinceEpoch}';
+    final billDocId = selectedMonths.length == 1
+        ? 'bill_${customer.id}_${selectedMonths.first.yearMonth}'
+        : 'bill_${customer.id}_${selectedMonths.first.yearMonth}_${selectedMonths.last.yearMonth}';
 
     final bill = MonthlyBillModel(
       id: billDocId,
@@ -293,11 +298,18 @@ class BillingRepository {
     required String ownerId,
     required String yearMonth,
   }) {
+    final parts = yearMonth.split('-');
+    final qYear = int.tryParse(parts[0]) ?? 0;
+    final qMonth = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+
     return _localDb.stream('monthly_bills', where: (b) {
       if (b['ownerId'] != ownerId) return false;
       final ym = (b['yearMonth'] ?? '').toString();
-      // Match exact month or show custom multi-month bills
-      return ym == yearMonth || ym.contains(yearMonth);
+      final bMonth = (b['month'] ?? 0) as int;
+      final bYear = (b['year'] ?? 0) as int;
+      final matchesYm = ym == yearMonth || ym.contains(yearMonth);
+      final matchesNumeric = (bYear == qYear && bMonth == qMonth);
+      return matchesYm || matchesNumeric;
     }).map((list) {
       final bills = list.map((doc) => MonthlyBillModel.fromMap(doc, (doc['id'] ?? '').toString())).toList();
       bills.sort((a, b) => b.createdAt.compareTo(a.createdAt));

@@ -13,6 +13,7 @@ import '../models/customer_model.dart';
 import '../providers/customer_provider.dart';
 import '../../auth/models/user_model.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../owner_dashboard/providers/dashboard_provider.dart';
 import 'add_edit_customer_screen.dart';
 import 'customer_detail_screen.dart';
 
@@ -79,10 +80,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
     if (confirm == true && mounted) {
       await context.read<CustomerProvider>().deleteCustomer(customer);
+      final user = context.read<AuthProvider>().currentUser;
+      if (user != null && mounted) {
+        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${customer.name} ग्राहक यशस्वीरित्या हटवला! 🗑️'),
+            content: Text('${customer.name} ग्राहक व त्यांच्या सर्व नोंदी यशस्वीरित्या हटवल्या! 🗑️'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -245,10 +250,13 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
             IconButton(
               icon: const Icon(Icons.refresh_rounded),
               tooltip: 'रिफ्रेश करा',
-              onPressed: () {
+              onPressed: () async {
                 final user = context.read<AuthProvider>().currentUser;
                 if (user != null) {
-                  context.read<CustomerProvider>().listenToCustomers(user.uid);
+                  await context.read<DashboardProvider>().refreshFullData(user.uid);
+                  if (context.mounted) {
+                    context.read<CustomerProvider>().listenToCustomers(user.uid);
+                  }
                 }
               },
             ),
@@ -368,7 +376,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                   onRefresh: () async {
                     final user = context.read<AuthProvider>().currentUser;
                     if (user != null) {
-                      context.read<CustomerProvider>().listenToCustomers(user.uid);
+                      await context.read<DashboardProvider>().refreshFullData(user.uid);
+                      if (context.mounted) {
+                        context.read<CustomerProvider>().listenToCustomers(user.uid);
+                      }
                     }
                   },
                   child: customers.isEmpty

@@ -160,12 +160,64 @@ class CustomerRepository {
     } catch (_) {}
   }
 
-  /// Delete customer
+  /// Delete customer with full cascade deletion of entries, bills, payments & ledgers
   Future<void> deleteCustomer(String customerId, [String? ownerId]) async {
-    await _localDb.delete('customers', customerId);
+    // 1. Find customer doc
+    final custDoc = _localDb.get('customers', customerId);
+    final userId = custDoc?['userId'];
 
+    // 2. Cascade delete from LocalDatabase
+    await _localDb.delete('customers', customerId);
+    if (userId != null && userId.toString().isNotEmpty) {
+      await _localDb.delete('users', userId.toString());
+    }
+
+    final custEntries = _localDb.query('milk_entries', where: (e) => e['customerId'] == customerId);
+    for (final e in custEntries) {
+      final id = (e['id'] ?? '').toString();
+      if (id.isNotEmpty) await _localDb.delete('milk_entries', id);
+    }
+
+    final custBills = _localDb.query('monthly_bills', where: (b) => b['customerId'] == customerId);
+    for (final b in custBills) {
+      final id = (b['id'] ?? '').toString();
+      if (id.isNotEmpty) await _localDb.delete('monthly_bills', id);
+    }
+
+    final custPayments = _localDb.query('payments', where: (p) => p['customerId'] == customerId);
+    for (final p in custPayments) {
+      final id = (p['id'] ?? '').toString();
+      if (id.isNotEmpty) await _localDb.delete('payments', id);
+    }
+
+    final custLedgers = _localDb.query('customer_ledgers', where: (l) => l['customerId'] == customerId);
+    for (final l in custLedgers) {
+      final id = (l['id'] ?? '').toString();
+      if (id.isNotEmpty) await _localDb.delete('customer_ledgers', id);
+    }
+
+    // 3. Cloud cascade delete in background
     try {
-      await _firestore.collection('customers').doc(customerId).delete();
+      final batch = _firestore.batch();
+      batch.delete(_firestore.collection('customers').doc(customerId));
+      if (userId != null && userId.toString().isNotEmpty) {
+        batch.delete(_firestore.collection('users').doc(userId.toString()));
+      }
+      await batch.commit();
+
+      // Clean up cloud milk entries, bills, payments
+      final entriesSnap = await _firestore.collection('milk_entries').where('customerId', isEqualTo: customerId).get();
+      for (final doc in entriesSnap.docs) {
+        await doc.reference.delete();
+      }
+      final billsSnap = await _firestore.collection('monthly_bills').where('customerId', isEqualTo: customerId).get();
+      for (final doc in billsSnap.docs) {
+        await doc.reference.delete();
+      }
+      final paymentsSnap = await _firestore.collection('payments').where('customerId', isEqualTo: customerId).get();
+      for (final doc in paymentsSnap.docs) {
+        await doc.reference.delete();
+      }
     } catch (_) {}
   }
 }
