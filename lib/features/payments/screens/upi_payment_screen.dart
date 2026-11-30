@@ -225,7 +225,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkBackground : AppColors.pureWhite,
+                      color: isDark ? AppColors.darkSurface : AppColors.pureWhite,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: AppColors.primaryGreen.withOpacity(0.5)),
                     ),

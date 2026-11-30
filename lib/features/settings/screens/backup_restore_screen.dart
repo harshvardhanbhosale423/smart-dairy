@@ -219,7 +219,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   void _resetAllData() async {
     final confirmed = await ConfirmationDialog.show(
-      context: context,
+      context,
       title: 'सर्व डेटा रिसेट करा (Reset All Data)?',
       message: 'तुम्हाला खरोखर सर्व जुना डेमो / टेस्ट डेटा कायमचा हटवायचा आहे का? ही कृती पूर्ववत करता येणार नाही.\n(नवीन डेअरी सुरू करण्यासाठी उपयुक्त)',
       confirmText: 'होय, रिसेट करा',
