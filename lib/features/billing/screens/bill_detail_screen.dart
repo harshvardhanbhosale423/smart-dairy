@@ -203,14 +203,31 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                 text: context.tr('record_payment'),
                 icon: Icons.payments_rounded,
                 onPressed: () {
-                  final customer = context.read<CustomerProvider>().allCustomers.firstWhere(
-                    (c) => c.id == widget.bill.customerId,
+                  final customers = context.read<CustomerProvider>().allCustomers;
+                  final customer = customers.cast<CustomerModel?>().firstWhere(
+                    (c) => c?.id == widget.bill.customerId,
+                    orElse: () => null,
+                  );
+                  final targetCustomer = customer ?? CustomerModel(
+                    id: widget.bill.customerId,
+                    ownerId: widget.bill.ownerId,
+                    name: widget.bill.customerName,
+                    phone: widget.bill.customerPhone,
+                    userId: widget.bill.customerUserId,
+                    morningQuota: 1.0,
+                    eveningQuota: 1.0,
+                    milkRate: widget.bill.appliedRate,
+                    status: 'active',
+                    currentBalance: widget.bill.finalPayable,
+                    address: '',
+                    createdAt: DateTime.now(),
+                    updatedAt: DateTime.now(),
                   );
                   Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => RecordPaymentScreen(
-                        preSelectedCustomer: customer,
+                        preSelectedCustomer: targetCustomer,
                         preSelectedBill: widget.bill,
                       ),
                     ),

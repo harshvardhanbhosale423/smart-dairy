@@ -469,4 +469,34 @@ class AuthService {
       await _auth.signOut();
     } catch (_) {}
   }
+
+  /// Delete Account permanently
+  Future<void> deleteAccount(UserModel user) async {
+    try {
+      // 1. Delete from Firestore
+      await _firestore.collection('users').doc(user.uid).delete();
+      if (user.isOwner) {
+        await _firestore.collection('dairy_profiles').doc(user.uid).delete();
+      }
+      if (user.isCustomer && user.customerId != null) {
+        await _firestore.collection('customers').doc(user.customerId!).delete();
+      }
+
+      // 2. Delete from Local Database
+      await _localDb.delete('users', user.uid);
+      if (user.isOwner) {
+        await _localDb.delete('dairy_profiles', user.uid);
+      }
+      if (user.isCustomer && user.customerId != null) {
+        await _localDb.delete('customers', user.customerId!);
+      }
+
+      // 3. Clear auth session
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefUserKey);
+      await _auth.signOut();
+    } catch (e) {
+      debugPrint('Delete account error: $e');
+    }
+  }
 }

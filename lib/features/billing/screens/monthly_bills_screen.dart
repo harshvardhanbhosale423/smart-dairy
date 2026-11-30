@@ -165,7 +165,7 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      'Paid: ${billing.paidBillsCount} | Unpaid: ${billing.unpaidBillsCount}',
+                      'Paid: ${billing.paidBillsCount} | Partial: ${billing.partialBillsCount} | Unpaid: ${billing.unpaidBillsCount}',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                     Text(
@@ -290,13 +290,25 @@ class _MonthlyBillsScreenState extends State<MonthlyBillsScreen> {
                     'कालावधी: ${bill.yearMonth}',
                     style: const TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w500),
                   ),
-                  Text(
-                    CurrencyFormatter.format(bill.finalPayable),
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                      color: bill.isPaid ? AppColors.success : AppColors.error,
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        CurrencyFormatter.format(bill.finalPayable),
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: bill.isPaid
+                              ? AppColors.success
+                              : (bill.isPartial ? AppColors.warning : AppColors.error),
+                        ),
+                      ),
+                      if (bill.isPartial)
+                        Text(
+                          'जमा: ${CurrencyFormatter.format(bill.paidAmount)}',
+                          style: const TextStyle(fontSize: 10, color: AppColors.success, fontWeight: FontWeight.w600),
+                        ),
+                    ],
                   ),
                 ],
               ),

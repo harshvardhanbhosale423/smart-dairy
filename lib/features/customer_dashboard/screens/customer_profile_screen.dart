@@ -108,6 +108,7 @@ class CustomerProfileScreen extends StatelessWidget {
 
           // Logout
           Card(
+            margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
               leading: const Icon(Icons.logout_rounded, color: AppColors.error),
               title: Text(context.tr('logout'), style: const TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
@@ -122,6 +123,42 @@ class CustomerProfileScreen extends StatelessWidget {
                 if (confirm == true) {
                   await auth.signOut();
                   if (context.mounted) {
+                    Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      (route) => false,
+                    );
+                  }
+                }
+              },
+            ),
+          ),
+
+          // Delete Account
+          Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              leading: const Icon(Icons.delete_forever_rounded, color: AppColors.error),
+              title: const Text('Delete Account / खाते हटवा', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
+              subtitle: const Text('आपले ग्राहक खाते कायमचे हटवा', style: TextStyle(fontSize: 12)),
+              onTap: () async {
+                final confirm = await ConfirmationDialog.show(
+                  context,
+                  title: 'खाते हटवा (Delete Account)?',
+                  message: 'तुम्हाला खरोखर आपले खाते कायमचे हटवायचे आहे का?\nआपला लॉगिन व ग्राहक तपशील कायमचा काढून टाकला जाईल.',
+                  confirmText: 'होय, खाते हटवा',
+                  cancelText: 'रद्द करा',
+                  isDestructive: true,
+                );
+                if (confirm == true) {
+                  final success = await auth.deleteAccount();
+                  if (success && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('आपले खाते यशस्वीरीत्या हटवले गेले आहे.'),
+                        backgroundColor: AppColors.error,
+                      ),
+                    );
                     Navigator.pushAndRemoveUntil(
                       context,
                       MaterialPageRoute(builder: (_) => const LoginScreen()),

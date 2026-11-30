@@ -64,15 +64,14 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          tag_name: v1.0.8
-          name: "Smart Dairy v1.0.8 - Partially Paid Customer Dashboard Fix, Clean Delivery Reset & Powered By HD"
+          tag_name: v1.0.9
+          name: "Smart Dairy v1.0.9 - Real-time Partially Paid Fix, Notifications Screen & Delete Account"
           body: |
-            Smart Dairy Android APK v1.0.8 release:
-            1. Fixed partially paid bills and customer dashboard synchronization (both in local storage and Cloud Firestore)
-            2. Customer can now make partial UPI payments with an editable amount field
-            3. Clean white-label login screen with "✔ Smart Dairy" branding
-            4. Added "Powered By HD" branding at the bottom of the login screen
-            5. Reset dummy/seed test data for end-user public delivery
+            Smart Dairy Android APK v1.0.9 release:
+            1. Fixed partially paid bills & customer dashboard with real-time Firestore sync & case-insensitive status handling
+            2. Added Notifications screen with header bell icon & pending approval badges
+            3. Added Delete Account option in Settings for owner and customer profiles
+            4. Retained all existing features with zero regression
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

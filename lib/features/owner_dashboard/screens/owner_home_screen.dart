@@ -17,6 +17,7 @@ import '../../payments/screens/record_payment_screen.dart';
 import '../../payments/screens/payment_history_screen.dart';
 import '../../expenses/screens/expense_list_screen.dart';
 import '../../reports/screens/reports_screen.dart';
+import '../../notifications/screens/notifications_screen.dart';
 
 class OwnerHomeScreen extends StatefulWidget {
   final Function(int)? onNavigateTab;
@@ -66,6 +67,43 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
               pinned: true,
               backgroundColor: AppColors.darkGreen,
               actions: [
+                IconButton(
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.notifications_rounded, color: AppColors.pureWhite),
+                      if (auth.pendingApprovals.isNotEmpty)
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                              color: AppColors.error,
+                              shape: BoxShape.circle,
+                            ),
+                            constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                            child: Text(
+                              auth.pendingApprovals.length.toString(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  tooltip: 'सूचना (Notifications)',
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const NotificationsScreen(isOwner: true)),
+                    );
+                  },
+                ),
                 TextButton.icon(
                   onPressed: () => localeProvider.toggleLocale(),
                   icon: const Icon(Icons.language, size: 16, color: AppColors.pureWhite),

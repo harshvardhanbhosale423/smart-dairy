@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -20,6 +21,7 @@ import '../../../core/services/pdf_service.dart';
 import '../../milk_entry/repositories/milk_entry_repository.dart';
 import '../../settings/models/dairy_settings_model.dart';
 import '../../payments/models/payment_model.dart';
+import '../../notifications/screens/notifications_screen.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final Function(int)? onNavigateTab;
@@ -39,11 +41,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   String _ownerName = '';
   String _ownerPhone = '';
   bool _isLoading = true;
+  StreamSubscription? _custSub;
+  StreamSubscription? _billsSub;
 
   @override
   void initState() {
     super.initState();
     _loadCustomerData();
+  }
+
+  @override
+  void dispose() {
+    _custSub?.cancel();
+    _billsSub?.cancel();
+    super.dispose();
   }
 
   void _openStatementMonthDialog() {
@@ -280,6 +291,30 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         if (entrySnap.docs.isNotEmpty) {
           _lastMilkEntry = MilkEntryModel.fromMap(entrySnap.docs.first.data(), entrySnap.docs.first.id);
         }
+
+        // Setup real-time listeners for instant partial payment & balance updates
+        _custSub?.cancel();
+        _custSub = db.collection('customers').doc(user.customerId!).snapshots().listen((snap) {
+          if (snap.exists && snap.data() != null && mounted) {
+            setState(() {
+              _customer = CustomerModel.fromMap(snap.data()!, snap.id);
+            });
+          }
+        });
+
+        _billsSub?.cancel();
+        _billsSub = db.collection('monthly_bills').where('customerId', isEqualTo: user.customerId!).snapshots().listen((snap) {
+          if (snap.docs.isNotEmpty && mounted) {
+            final cloudBills = snap.docs.map((d) => MonthlyBillModel.fromMap(d.data(), d.id)).toList();
+            cloudBills.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
+            setState(() {
+              _latestBill = cloudBills.firstWhere(
+                (b) => b.isPartial || b.isUnpaid,
+                orElse: () => cloudBills.first,
+              );
+            });
+          }
+        });
       }
     } catch (_) {}
 
@@ -337,6 +372,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.notifications_rounded, color: AppColors.pureWhite),
+            tooltip: 'सूचना (Notifications)',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const NotificationsScreen(isOwner: false)),
+              );
+            },
+          ),
           TextButton.icon(
             onPressed: () => localeProvider.toggleLocale(),
             icon: const Icon(Icons.language, size: 16, color: AppColors.pureWhite),

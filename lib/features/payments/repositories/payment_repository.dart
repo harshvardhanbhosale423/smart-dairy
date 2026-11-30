@@ -175,12 +175,32 @@ class PaymentRepository {
   }) async {
     String? targetBillId = billId;
     if (targetBillId == null || targetBillId.isEmpty) {
-      final pendingBills = _localDb.query(
+      var pendingBills = _localDb.query(
         'monthly_bills',
-        where: (b) =>
-            b['customerId'] == customerId &&
-            (b['status'] == 'UNPAID' || b['status'] == 'PARTIALLY PAID'),
+        where: (b) {
+          if (b['customerId'] != customerId) return false;
+          final st = (b['status'] ?? '').toString().toUpperCase();
+          return st == 'UNPAID' || st.contains('PARTIAL');
+        },
       );
+
+      // If not cached locally, query from Firestore
+      if (pendingBills.isEmpty) {
+        try {
+          final snap = await _firestore
+              .collection('monthly_bills')
+              .where('customerId', isEqualTo: customerId)
+              .get();
+          for (final doc in snap.docs) {
+            await _localDb.set('monthly_bills', doc.id, doc.data());
+            final st = (doc.data()['status'] ?? '').toString().toUpperCase();
+            if (st == 'UNPAID' || st.contains('PARTIAL')) {
+              pendingBills.add(doc.data());
+            }
+          }
+        } catch (_) {}
+      }
+
       if (pendingBills.isNotEmpty) {
         pendingBills.sort((a, b) =>
             (a['yearMonth'] ?? '').toString().compareTo((b['yearMonth'] ?? '').toString()));
@@ -189,11 +209,25 @@ class PaymentRepository {
     }
 
     if (targetBillId != null && targetBillId.isNotEmpty) {
-      final billDoc = _localDb.get('monthly_bills', targetBillId);
+      var billDoc = _localDb.get('monthly_bills', targetBillId);
+      if (billDoc == null) {
+        try {
+          final snap = await _firestore.collection('monthly_bills').doc(targetBillId).get();
+          if (snap.exists && snap.data() != null) {
+            billDoc = snap.data();
+            await _localDb.set('monthly_bills', targetBillId, billDoc!);
+          }
+        } catch (_) {}
+      }
+
       if (billDoc != null) {
         final currentCharges = (billDoc['currentMonthMilkCharges'] ?? 0.0).toDouble();
         final prevBal = (billDoc['previousBalance'] ?? 0.0).toDouble();
-        final totalBillCharges = currentCharges + prevBal;
+        double totalBillCharges = currentCharges + prevBal;
+        if (totalBillCharges <= 0) {
+          totalBillCharges = (billDoc['finalPayable'] ?? 0.0).toDouble() +
+              (billDoc['paidAmount'] ?? 0.0).toDouble();
+        }
 
         final currentPaid = (billDoc['paidAmount'] ?? 0.0).toDouble();
         final newPaid = currentPaid + amount;

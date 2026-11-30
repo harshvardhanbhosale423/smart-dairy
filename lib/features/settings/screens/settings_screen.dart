@@ -165,6 +165,38 @@ class SettingsScreen extends StatelessWidget {
               }
             },
           ),
+          _settingsTile(
+            icon: Icons.delete_forever_rounded,
+            title: 'Delete Account / खाते हटवा',
+            subtitle: 'Permanently remove your account & login data',
+            isDestructive: true,
+            onTap: () async {
+              final confirm = await ConfirmationDialog.show(
+                context,
+                title: 'खाते हटवा (Delete Account)?',
+                message: 'तुम्हाला खरोखर आपले खाते कायमचे हटवायचे आहे का?\nआपला लॉगिन व प्रोफाईल डेटा कायमचा काढून टाकला जाईल.',
+                confirmText: 'होय, खाते हटवा',
+                cancelText: 'रद्द करा',
+                isDestructive: true,
+              );
+              if (confirm == true) {
+                final success = await auth.deleteAccount();
+                if (success && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('आपले खाते यशस्वीरीत्या हटवले गेले आहे.'),
+                      backgroundColor: AppColors.error,
+                    ),
+                  );
+                  Navigator.pushAndRemoveUntil(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    (route) => false,
+                  );
+                }
+              }
+            },
+          ),
 
           const SizedBox(height: 30),
 

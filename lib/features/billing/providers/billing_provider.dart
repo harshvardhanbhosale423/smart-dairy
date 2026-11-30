@@ -24,6 +24,7 @@ class BillingProvider extends ChangeNotifier {
   double get totalBilledAmount => _bills.fold(0.0, (s, b) => s + b.finalPayable);
   double get totalCollectedInBills => _bills.fold(0.0, (s, b) => s + b.paidAmount);
   int get paidBillsCount => _bills.where((b) => b.isPaid).length;
+  int get partialBillsCount => _bills.where((b) => b.isPartial).length;
   int get unpaidBillsCount => _bills.where((b) => b.isUnpaid).length;
 
   void setMonth(int year, int month, String ownerId) {
@@ -37,6 +38,8 @@ class BillingProvider extends ChangeNotifier {
     _billsSub?.cancel();
     _isLoading = true;
     notifyListeners();
+
+    _repository.syncOwnerBillsFromCloud(ownerId);
 
     _billsSub = _repository.getOwnerBillsForMonthStream(
       ownerId: ownerId,
