@@ -1,16 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/local_database_service.dart';
 import '../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/empty_state_widget.dart';
 import '../../auth/models/user_model.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../../billing/models/monthly_bill_model.dart';
-import '../../payments/screens/upi_payment_screen.dart';
-import '../../customers/repositories/customer_repository.dart';
 
 class NotificationsScreen extends StatelessWidget {
   final bool isOwner;
@@ -187,7 +182,7 @@ class NotificationsScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  req.name,
+                  req.name ?? 'ग्राहक',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 Container(
@@ -235,7 +230,12 @@ class NotificationsScreen extends StatelessWidget {
                 const SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: () async {
-                    await auth.approveCustomer(req.uid);
+                    await auth.approveCustomer(
+                      pendingUser: req,
+                      milkRate: 60.0,
+                      morningQuota: req.morningQuota ?? 1.0,
+                      eveningQuota: req.eveningQuota ?? 1.0,
+                    );
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('ग्राहक खाते मंजूर झाले!'), backgroundColor: AppColors.success),
