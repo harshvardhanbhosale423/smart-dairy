@@ -217,6 +217,7 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                     morningQuota: 1.0,
                     eveningQuota: 1.0,
                     milkRate: widget.bill.appliedRate,
+                    joiningDate: DateTime.now(),
                     status: 'active',
                     currentBalance: widget.bill.finalPayable,
                     address: '',
