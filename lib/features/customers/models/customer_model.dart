@@ -42,31 +42,34 @@ class CustomerModel {
   bool get isPaused => status == 'paused';
   bool get isInactive => status == 'inactive';
 
+  static DateTime _parseDate(dynamic val) {
+    if (val is DateTime) return val;
+    if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+    try {
+      if (val != null) return (val as dynamic).toDate() as DateTime;
+    } catch (_) {}
+    return DateTime.now();
+  }
+
   factory CustomerModel.fromMap(Map<String, dynamic> map, String id) {
     return CustomerModel(
       id: id,
-      ownerId: map['ownerId'] ?? '',
-      userId: map['userId'],
-      name: map['name'] ?? '',
-      phone: map['phone'] ?? '',
-      username: map['username'],
-      password: map['password'],
-      address: map['address'] ?? '',
+      ownerId: (map['ownerId'] ?? '').toString(),
+      userId: map['userId']?.toString(),
+      name: (map['name'] ?? '').toString(),
+      phone: (map['phone'] ?? '').toString(),
+      username: map['username']?.toString(),
+      password: map['password']?.toString(),
+      address: (map['address'] ?? '').toString(),
       morningQuota: (map['morningQuota'] ?? 1.0).toDouble(),
       eveningQuota: (map['eveningQuota'] ?? 1.0).toDouble(),
       milkRate: (map['milkRate'] ?? 60.0).toDouble(),
-      joiningDate: map['joiningDate'] != null
-          ? (map['joiningDate'] as dynamic).toDate()
-          : DateTime.now(),
-      status: map['status'] ?? 'active',
+      joiningDate: _parseDate(map['joiningDate']),
+      status: (map['status'] ?? 'active').toString(),
       currentBalance: (map['currentBalance'] ?? 0.0).toDouble(),
-      notes: map['notes'] ?? '',
-      createdAt: map['createdAt'] != null
-          ? (map['createdAt'] as dynamic).toDate()
-          : DateTime.now(),
-      updatedAt: map['updatedAt'] != null
-          ? (map['updatedAt'] as dynamic).toDate()
-          : DateTime.now(),
+      notes: (map['notes'] ?? '').toString(),
+      createdAt: _parseDate(map['createdAt']),
+      updatedAt: _parseDate(map['updatedAt']),
     );
   }
 
@@ -130,4 +133,12 @@ class CustomerModel {
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CustomerModel && runtimeType == other.runtimeType && id == other.id);
+
+  @override
+  int get hashCode => id.hashCode;
 }

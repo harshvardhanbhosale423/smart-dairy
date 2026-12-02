@@ -35,6 +35,7 @@ class _AddEditCustomerScreenState extends State<AddEditCustomerScreen> {
 
   late DateTime _joiningDate;
   String _status = 'active';
+  bool _isSubmitting = false;
 
   bool get isEditing => widget.customer != null;
 
@@ -84,10 +85,13 @@ class _AddEditCustomerScreenState extends State<AddEditCustomerScreen> {
   }
 
   void _onSave() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
 
     final user = context.read<AuthProvider>().currentUser;
     if (user == null) return;
+
+    setState(() => _isSubmitting = true);
 
     final provider = context.read<CustomerProvider>();
     final morning = double.tryParse(_morningController.text.trim()) ?? 1.0;
@@ -138,15 +142,18 @@ class _AddEditCustomerScreenState extends State<AddEditCustomerScreen> {
     if (success && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isEditing ? 'Customer updated successfully' : 'Customer added successfully'),
+          content: Text(isEditing ? 'ग्राहक माहिती अपडेट झाली!' : 'ग्राहक यशस्वीपणे जोडला गेला!'),
           backgroundColor: AppColors.success,
         ),
       );
       Navigator.pop(context);
-    } else if (provider.errorMessage != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(provider.errorMessage!), backgroundColor: AppColors.error),
-      );
+    } else {
+      if (mounted) setState(() => _isSubmitting = false);
+      if (provider.errorMessage != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(provider.errorMessage!), backgroundColor: AppColors.error),
+        );
+      }
     }
   }
 
@@ -356,7 +363,7 @@ class _AddEditCustomerScreenState extends State<AddEditCustomerScreen> {
                 CustomButton(
                   text: context.tr('save'),
                   icon: Icons.check_circle_rounded,
-                  isLoading: provider.isLoading,
+                  isLoading: _isSubmitting || provider.isLoading,
                   onPressed: _onSave,
                 ),
 

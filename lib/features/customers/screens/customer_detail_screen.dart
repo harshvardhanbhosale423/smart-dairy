@@ -64,15 +64,26 @@ class CustomerDetailScreen extends StatelessWidget {
     );
 
     if (confirm == true && context.mounted) {
-      await context.read<CustomerProvider>().deleteCustomer(customer);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${customer.name} ग्राहक यशस्वीरित्या हटवला! 🗑️'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-        Navigator.pop(context);
+      try {
+        await context.read<CustomerProvider>().deleteCustomer(customer);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${customer.name} ग्राहक यशस्वीरित्या हटवला! 🗑️'),
+              backgroundColor: AppColors.success,
+            ),
+          );
+          Navigator.pop(context);
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('ग्राहक हटवताना त्रुटी: $e'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
       }
     }
   }

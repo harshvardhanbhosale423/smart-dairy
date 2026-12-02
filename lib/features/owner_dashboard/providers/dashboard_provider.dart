@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../customers/models/customer_model.dart';
 import '../../milk_entry/models/milk_entry_model.dart';
 import '../../payments/models/payment_model.dart';
 import '../../expenses/models/expense_model.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 
 class DashboardProvider extends ChangeNotifier {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -15,7 +17,7 @@ class DashboardProvider extends ChangeNotifier {
   String? _errorMessage;
   String? _activeOwnerId;
 
-  // Stream subscriptions for real-time reactivity
+  // Cloud Firestore real-time stream subscriptions
   StreamSubscription? _custSub;
   StreamSubscription? _entrySub;
   StreamSubscription? _paySub;
@@ -62,24 +64,70 @@ class DashboardProvider extends ChangeNotifier {
     return null;
   }
 
-  /// Listen to all database streams for automatic real-time dashboard updates
+  /// Sync snapshot documents into local mirror & remove deleted docs
+  Future<void> _syncCollectionSnapshot(
+    String collection,
+    String ownerId,
+    QuerySnapshot<Map<String, dynamic>> snap,
+  ) async {
+    final serverIds = <String>{};
+    for (final doc in snap.docs) {
+      serverIds.add(doc.id);
+      final data = Map<String, dynamic>.from(doc.data());
+      data['id'] = doc.id;
+      await _localDb.set(collection, doc.id, data);
+    }
+    final localDocs = _localDb.query(collection, where: (d) => d['ownerId'] == ownerId);
+    for (final l in localDocs) {
+      final lId = (l['id'] ?? '').toString();
+      if (lId.isNotEmpty && !serverIds.contains(lId)) {
+        await _localDb.delete(collection, lId);
+      }
+    }
+  }
+
+  /// Listen to live Cloud Firestore streams for automatic real-time dashboard updates across devices
   void listenToMetrics(String ownerId) {
     _activeOwnerId = ownerId;
     _cancelSubscriptions();
 
-    _custSub = _localDb.stream('customers').listen((_) {
+    if (FirebaseAuth.instance.currentUser == null) {
+      FirebaseAuth.instance.signInAnonymously().ignore();
+    }
+
+    _custSub = _firestore
+        .collection('customers')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .listen((snap) async {
+      await _syncCollectionSnapshot('customers', ownerId, snap);
       if (_activeOwnerId != null) _recomputeMetrics(_activeOwnerId!);
     });
 
-    _entrySub = _localDb.stream('milk_entries').listen((_) {
+    _entrySub = _firestore
+        .collection('milk_entries')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .listen((snap) async {
+      await _syncCollectionSnapshot('milk_entries', ownerId, snap);
       if (_activeOwnerId != null) _recomputeMetrics(_activeOwnerId!);
     });
 
-    _paySub = _localDb.stream('payments').listen((_) {
+    _paySub = _firestore
+        .collection('payments')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .listen((snap) async {
+      await _syncCollectionSnapshot('payments', ownerId, snap);
       if (_activeOwnerId != null) _recomputeMetrics(_activeOwnerId!);
     });
 
-    _expSub = _localDb.stream('expenses').listen((_) {
+    _expSub = _firestore
+        .collection('expenses')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .listen((snap) async {
+      await _syncCollectionSnapshot('expenses', ownerId, snap);
       if (_activeOwnerId != null) _recomputeMetrics(_activeOwnerId!);
     });
 
@@ -93,7 +141,7 @@ class DashboardProvider extends ChangeNotifier {
     _expSub?.cancel();
   }
 
-  /// Load and compute metrics synchronously from local database
+  /// Load and compute metrics
   Future<void> loadDashboardMetrics(String ownerId) async {
     _activeOwnerId = ownerId;
     _isLoading = true;
@@ -111,7 +159,7 @@ class DashboardProvider extends ChangeNotifier {
     try {
       final now = DateTime.now();
 
-      // 1. Customers metrics from local DB
+      // 1. Customers metrics
       final custDocs = _localDb.query('customers', where: (c) => c['ownerId'] == ownerId);
       final validCustIds = custDocs.map((c) => (c['id'] ?? '').toString()).toSet();
 
@@ -122,7 +170,7 @@ class DashboardProvider extends ChangeNotifier {
         return bal > 0 ? s + bal : s;
       });
 
-      // 2. Today's Milk Distribution from local DB (only for existing customers)
+      // 2. Today's Milk Distribution (only for existing customers)
       final todayEntriesList = _localDb.query('milk_entries', where: (e) {
         if (e['ownerId'] != ownerId) return false;
         final cId = (e['customerId'] ?? '').toString();
@@ -194,7 +242,7 @@ class DashboardProvider extends ChangeNotifier {
     }
   }
 
-  /// Full Cloud Sync, Orphan Record Purge, and Mathematical Customer Balance Recalibration
+  /// Full Cloud Sync (Server-first), Orphan Record Purge, and Balance Recalibration
   Future<void> refreshFullData(String ownerId) async {
     _activeOwnerId = ownerId;
     _isLoading = true;
@@ -202,77 +250,74 @@ class DashboardProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // 1. Pull latest data from Cloud Firestore
-      // Customers
-      try {
-        final custSnap = await _firestore.collection('customers').where('ownerId', isEqualTo: ownerId).get();
-        for (final doc in custSnap.docs) {
-          await _localDb.set('customers', doc.id, doc.data());
-        }
-      } catch (_) {}
+      await NetworkService.ensureCloudAuth();
 
-      // Milk Entries
-      try {
-        final entrySnap = await _firestore.collection('milk_entries').where('ownerId', isEqualTo: ownerId).get();
-        for (final doc in entrySnap.docs) {
-          await _localDb.set('milk_entries', doc.id, doc.data());
-        }
-      } catch (_) {}
+      // 1. Pull latest data from Cloud Firestore Server & purge deleted local docs
+      final custSnap = await _firestore
+          .collection('customers')
+          .where('ownerId', isEqualTo: ownerId)
+          .get(const GetOptions(source: Source.server));
+      await _syncCollectionSnapshot('customers', ownerId, custSnap);
 
-      // Payments
-      try {
-        final paySnap = await _firestore.collection('payments').where('ownerId', isEqualTo: ownerId).get();
-        for (final doc in paySnap.docs) {
-          await _localDb.set('payments', doc.id, doc.data());
-        }
-      } catch (_) {}
+      final entrySnap = await _firestore
+          .collection('milk_entries')
+          .where('ownerId', isEqualTo: ownerId)
+          .get(const GetOptions(source: Source.server));
+      await _syncCollectionSnapshot('milk_entries', ownerId, entrySnap);
 
-      // Monthly Bills
-      try {
-        final billSnap = await _firestore.collection('monthly_bills').where('ownerId', isEqualTo: ownerId).get();
-        for (final doc in billSnap.docs) {
-          await _localDb.set('monthly_bills', doc.id, doc.data());
-        }
-      } catch (_) {}
+      final paySnap = await _firestore
+          .collection('payments')
+          .where('ownerId', isEqualTo: ownerId)
+          .get(const GetOptions(source: Source.server));
+      await _syncCollectionSnapshot('payments', ownerId, paySnap);
 
-      // Expenses
-      try {
-        final expSnap = await _firestore.collection('expenses').where('ownerId', isEqualTo: ownerId).get();
-        for (final doc in expSnap.docs) {
-          await _localDb.set('expenses', doc.id, doc.data());
-        }
-      } catch (_) {}
+      final billSnap = await _firestore
+          .collection('monthly_bills')
+          .where('ownerId', isEqualTo: ownerId)
+          .get(const GetOptions(source: Source.server));
+      await _syncCollectionSnapshot('monthly_bills', ownerId, billSnap);
 
-      // Dairy Profile
-      try {
-        final profileSnap = await _firestore.collection('dairy_profiles').doc(ownerId).get();
-        if (profileSnap.exists && profileSnap.data() != null) {
-          await _localDb.set('dairy_profiles', ownerId, profileSnap.data()!);
-        }
-      } catch (_) {}
+      final expSnap = await _firestore
+          .collection('expenses')
+          .where('ownerId', isEqualTo: ownerId)
+          .get(const GetOptions(source: Source.server));
+      await _syncCollectionSnapshot('expenses', ownerId, expSnap);
 
-      // 2. Clean up any orphan entries where customer no longer exists
+      final profileSnap = await _firestore
+          .collection('dairy_profiles')
+          .doc(ownerId)
+          .get(const GetOptions(source: Source.server));
+      if (profileSnap.exists && profileSnap.data() != null) {
+        await _localDb.set('dairy_profiles', ownerId, profileSnap.data()!);
+      }
+
+      // 2. Clean up any orphan entries/bills where customer no longer exists
       final allCustDocs = _localDb.query('customers', where: (c) => c['ownerId'] == ownerId);
       final validCustIds = allCustDocs.map((c) => (c['id'] ?? '').toString()).toSet();
 
-      final allLocalEntries = _localDb.query('milk_entries', where: (e) => e['ownerId'] == ownerId);
-      for (final e in allLocalEntries) {
+      for (final e in _localDb.query('milk_entries', where: (e) => e['ownerId'] == ownerId)) {
         final cId = (e['customerId'] ?? '').toString();
         if (cId.isNotEmpty && !validCustIds.contains(cId)) {
-          await _localDb.delete('milk_entries', (e['id'] ?? '').toString());
+          final id = (e['id'] ?? '').toString();
+          await _localDb.delete('milk_entries', id);
+          try {
+            await _firestore.collection('milk_entries').doc(id).delete();
+          } catch (_) {}
         }
       }
 
-      final allLocalBills = _localDb.query('monthly_bills', where: (b) => b['ownerId'] == ownerId);
-      for (final b in allLocalBills) {
+      for (final b in _localDb.query('monthly_bills', where: (b) => b['ownerId'] == ownerId)) {
         final cId = (b['customerId'] ?? '').toString();
         if (cId.isNotEmpty && !validCustIds.contains(cId)) {
-          await _localDb.delete('monthly_bills', (b['id'] ?? '').toString());
+          final id = (b['id'] ?? '').toString();
+          await _localDb.delete('monthly_bills', id);
+          try {
+            await _firestore.collection('monthly_bills').doc(id).delete();
+          } catch (_) {}
         }
       }
 
       // 3. Mathematical Recalibration of every Customer's Balance
-      // (Balance = Opening Balance + Total Milk Delivered - Total Payments Received)
       for (final custDoc in allCustDocs) {
         final cId = (custDoc['id'] ?? '').toString();
         if (cId.isEmpty) continue;
@@ -288,24 +333,23 @@ class DashboardProvider extends ChangeNotifier {
 
         final currentStored = (custDoc['currentBalance'] ?? 0.0).toDouble();
         if ((currentStored - accurateBalance).abs() > 0.01) {
+          await _firestore.collection('customers').doc(cId).update({
+            'currentBalance': accurateBalance,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
           await _localDb.update('customers', cId, {
             'currentBalance': accurateBalance,
             'updatedAt': Timestamp.now(),
           });
-          try {
-            await _firestore.collection('customers').doc(cId).update({
-              'currentBalance': accurateBalance,
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
-          } catch (_) {}
         }
       }
 
       // 4. Recompute all metrics
       _recomputeMetrics(ownerId);
     } catch (e) {
+      _errorMessage = e.toString();
       debugPrint('Error in refreshFullData: $e');
-      _recomputeMetrics(ownerId);
+      rethrow;
     } finally {
       _isLoading = false;
       notifyListeners();

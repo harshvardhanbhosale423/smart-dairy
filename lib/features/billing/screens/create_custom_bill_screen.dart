@@ -91,6 +91,7 @@ class _CreateCustomBillScreenState extends State<CreateCustomBillScreen> {
   double get _finalPayable => _totalMilkCharges - _totalPaid;
 
   void _onGenerateBill() async {
+    if (_isGenerating) return;
     if (_selectedCustomer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('कृपया प्रथम ग्राहक निवडा!'), backgroundColor: AppColors.error),
@@ -165,8 +166,8 @@ class _CreateCustomBillScreenState extends State<CreateCustomBillScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<CustomerModel>(
-                  value: _selectedCustomer != null
-                      ? allCustomers.firstWhere((c) => c.id == _selectedCustomer!.id, orElse: () => _selectedCustomer!)
+                  value: (_selectedCustomer != null && allCustomers.any((c) => c.id == _selectedCustomer!.id))
+                      ? allCustomers.firstWhere((c) => c.id == _selectedCustomer!.id)
                       : null,
                   decoration: InputDecoration(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

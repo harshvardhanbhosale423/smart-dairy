@@ -46,18 +46,26 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
   Future<void> _refresh() async {
     final user = context.read<AuthProvider>().currentUser;
     if (user != null) {
-      await context.read<DashboardProvider>().refreshFullData(user.uid);
-      if (mounted) {
-        context.read<CustomerProvider>().listenToCustomers(user.uid);
-        context.read<MilkEntryProvider>().listenToDailyEntries(user.uid);
-        context.read<BillingProvider>().listenToOwnerBills(user.uid);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('सर्व डेटा व हिशोब यशस्वीरीत्या अद्ययावत (Refreshed) झाला! ✅'),
-            backgroundColor: AppColors.success,
-            duration: Duration(seconds: 2),
-          ),
-        );
+      try {
+        await context.read<DashboardProvider>().refreshFullData(user.uid);
+        if (mounted) {
+          context.read<CustomerProvider>().listenToCustomers(user.uid);
+          context.read<MilkEntryProvider>().listenToDailyEntries(user.uid);
+          context.read<BillingProvider>().listenToOwnerBills(user.uid);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('सर्व डेटा व हिशोब यशस्वीरीत्या अद्ययावत (Refreshed) झाला! ✅'),
+              backgroundColor: AppColors.success,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString()), backgroundColor: AppColors.error),
+          );
+        }
       }
     }
   }

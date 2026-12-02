@@ -25,10 +25,12 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
   final _eveningController = TextEditingController(text: '1.0');
 
   bool _obscurePassword = true;
+  bool _isSubmitting = false;
   String? _selectedDairyId;
   String? _selectedDairyName;
   List<Map<String, dynamic>> _dairies = [];
   bool _loadingDairies = true;
+  String? _dairiesError;
 
   @override
   void initState() {
@@ -36,17 +38,40 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
     _loadDairies();
   }
 
-  void _loadDairies() async {
-    final list = await context.read<AuthProvider>().getAvailableDairies();
-    if (mounted) {
-      setState(() {
-        _dairies = list;
-        _loadingDairies = false;
-        if (list.isNotEmpty) {
-          _selectedDairyId = list.first['ownerId'] ?? list.first['id'];
-          _selectedDairyName = list.first['dairyName'] ?? 'Smart Dairy';
-        }
-      });
+  Future<void> _loadDairies() async {
+    setState(() {
+      _loadingDairies = true;
+      _dairiesError = null;
+    });
+    try {
+      final list = await context.read<AuthProvider>().getAvailableDairies();
+      if (mounted) {
+        setState(() {
+          _dairies = list;
+          _loadingDairies = false;
+          if (list.isNotEmpty) {
+            final firstId = (list.first['ownerId'] ?? list.first['id'] ?? '').toString();
+            final stillValid = _selectedDairyId != null &&
+                list.any((d) => (d['ownerId'] ?? d['id'] ?? '').toString() == _selectedDairyId);
+            if (!stillValid) {
+              _selectedDairyId = firstId;
+              _selectedDairyName = (list.first['dairyName'] ?? 'Smart Dairy').toString();
+            }
+          } else {
+            _selectedDairyId = null;
+            _selectedDairyName = null;
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _dairies = [];
+          _selectedDairyId = null;
+          _loadingDairies = false;
+          _dairiesError = e.toString();
+        });
+      }
     }
   }
 
@@ -63,13 +88,19 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
   }
 
   void _onRegister() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedDairyId == null && _dairies.isNotEmpty) {
+    if (_dairies.isEmpty || _selectedDairyId == null || _selectedDairyId!.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('कृपया डेअरी निवडा'), backgroundColor: AppColors.error),
+        const SnackBar(
+          content: Text('कृपया नोंदणीकृत डेअरी निवडा (डेअरी दिसत नसल्यास रिफ्रेश करा)'),
+          backgroundColor: AppColors.error,
+        ),
       );
       return;
     }
+
+    setState(() => _isSubmitting = true);
 
     final auth = context.read<AuthProvider>();
     final morning = double.tryParse(_morningController.text.trim()) ?? 1.0;
@@ -81,10 +112,12 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
       username: _usernameController.text.trim(),
       password: _passwordController.text.trim(),
       address: _addressController.text.trim(),
-      dairyId: _selectedDairyId ?? 'default_owner',
+      dairyId: _selectedDairyId!,
       morningQuota: morning,
       eveningQuota: evening,
     );
+
+    if (mounted) setState(() => _isSubmitting = false);
 
     if (success && mounted) {
       showDialog(
@@ -227,14 +260,25 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                 const SizedBox(height: 14),
 
                 // Select Dairy Farm
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      context.tr('select_dairy'),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.darkGreen),
+                    ),
+                    TextButton.icon(
+                      onPressed: _loadingDairies ? null : _loadDairies,
+                      icon: const Icon(Icons.refresh_rounded, size: 16, color: AppColors.darkGreen),
+                      label: const Text('रिफ्रेश करा', style: TextStyle(fontSize: 12, color: AppColors.darkGreen)),
+                      style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 if (_loadingDairies)
                   const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator()))
                 else if (_dairies.isNotEmpty) ...[
-                  Text(
-                    context.tr('select_dairy'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.darkGreen),
-                  ),
-                  const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     decoration: BoxDecoration(
@@ -245,14 +289,17 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isExpanded: true,
-                        value: _selectedDairyId,
+                        value: _dairies.any((d) => (d['ownerId'] ?? d['id'] ?? '').toString() == _selectedDairyId)
+                            ? _selectedDairyId
+                            : null,
+                        hint: const Text('डेअरी निवडा'),
                         items: _dairies.map((d) {
-                          final dName = d['dairyName'] ?? 'Smart Dairy';
-                          final dOwner = d['ownerName'] ?? '';
-                          final dId = d['ownerId'] ?? d['id'];
+                          final dName = (d['dairyName'] ?? 'Smart Dairy').toString();
+                          final dOwner = (d['ownerName'] ?? '').toString();
+                          final dId = (d['ownerId'] ?? d['id'] ?? '').toString();
                           return DropdownMenuItem<String>(
                             value: dId,
-                            child: Text('$dName ($dOwner)'),
+                            child: Text(dOwner.isNotEmpty ? '$dName ($dOwner)' : dName),
                           );
                         }).toList(),
                         onChanged: (val) {
@@ -268,11 +315,21 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                     decoration: BoxDecoration(
                       color: AppColors.softCream,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppColors.goldenYellow),
+                      border: Border.all(color: _dairiesError != null ? AppColors.error : AppColors.goldenYellow),
                     ),
-                    child: const Text(
-                      'अद्याप कोणतीही डेअरी नोंदणीकृत नाही. कृपया आधी डेअरी मालक नोंदणी करा किंवा आपल्या डेअरी मालकाशी संपर्क साधा.',
-                      style: TextStyle(fontSize: 12, color: AppColors.darkGreen, fontWeight: FontWeight.w500),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _dairiesError ??
+                              'अद्याप कोणतीही डेअरी नोंदणीकृत नाही. कृपया इंटरनेट तपासा आणि "रिफ्रेश करा" दाबा.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _dairiesError != null ? AppColors.error : AppColors.darkGreen,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -317,7 +374,7 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                 CustomButton(
                   text: 'नोंदणी अर्ज पाठवा (Submit)',
                   icon: Icons.send_rounded,
-                  isLoading: auth.status == AuthStatus.authenticating,
+                  isLoading: _isSubmitting || auth.status == AuthStatus.authenticating,
                   onPressed: _onRegister,
                 ),
                 const SizedBox(height: 20),

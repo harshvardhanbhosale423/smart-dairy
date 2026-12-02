@@ -12,6 +12,7 @@ class CustomerProvider extends ChangeNotifier {
   String _searchQuery = '';
   String _statusFilter = 'all'; // 'all', 'active', 'paused', 'inactive'
   bool _isLoading = false;
+  bool _isSaving = false;
   String? _errorMessage;
 
   List<CustomerModel> get allCustomers => _allCustomers;
@@ -77,7 +78,10 @@ class CustomerProvider extends ChangeNotifier {
     double openingBalance = 0.0,
     String notes = '',
   }) async {
+    if (_isSaving) return false;
+    _isSaving = true;
     _isLoading = true;
+    _errorMessage = null;
     notifyListeners();
 
     try {
@@ -101,11 +105,13 @@ class CustomerProvider extends ChangeNotifier {
       );
 
       await _repository.addCustomer(newCustomer, openingBalance: openingBalance);
+      _isSaving = false;
       _isLoading = false;
       notifyListeners();
       return true;
     } catch (e) {
       _errorMessage = e.toString();
+      _isSaving = false;
       _isLoading = false;
       notifyListeners();
       return false;

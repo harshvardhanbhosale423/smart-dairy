@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/monthly_bill_model.dart';
 import '../models/month_bill_summary.dart';
 import '../services/billing_engine.dart';
@@ -8,49 +9,56 @@ import '../../milk_entry/models/milk_entry_model.dart';
 import '../../milk_entry/repositories/milk_entry_repository.dart';
 import '../../payments/models/payment_model.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 
 class BillingRepository {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final LocalDatabaseService _localDb = LocalDatabaseService();
   final MilkEntryRepository _milkRepo = MilkEntryRepository();
 
-  /// Check if bill already generated for customer & month
+  DateTime? _parseDate(dynamic dateVal) {
+    if (dateVal is Timestamp) return dateVal.toDate();
+    if (dateVal is DateTime) return dateVal;
+    if (dateVal is String) return DateTime.tryParse(dateVal);
+    return null;
+  }
+
+  /// Check if bill already generated for customer & month directly on Cloud Firestore
   Future<MonthlyBillModel?> getExistingBill({
     required String customerId,
     required String yearMonth,
   }) async {
-    final list = _localDb.query('monthly_bills', where: (b) {
-      return b['customerId'] == customerId && b['yearMonth'] == yearMonth;
-    });
+    await NetworkService.ensureCloudAuth();
 
-    if (list.isNotEmpty) {
-      final doc = list.first;
-      return MonthlyBillModel.fromMap(doc, (doc['id'] ?? '').toString());
-    }
+    final snapshot = await _firestore
+        .collection('monthly_bills')
+        .where('customerId', isEqualTo: customerId)
+        .get(const GetOptions(source: Source.server));
 
-    try {
-      final snapshot = await _firestore
-          .collection('monthly_bills')
-          .where('customerId', isEqualTo: customerId)
-          .where('yearMonth', isEqualTo: yearMonth)
-          .limit(1)
-          .get();
-
-      if (snapshot.docs.isNotEmpty) {
-        final doc = snapshot.docs.first;
-        final bill = MonthlyBillModel.fromMap(doc.data(), doc.id);
-        await _localDb.set('monthly_bills', bill.id, doc.data());
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      if ((data['yearMonth'] ?? '').toString() == yearMonth) {
+        final bill = MonthlyBillModel.fromMap(data, doc.id);
+        await _localDb.set('monthly_bills', bill.id, data);
         return bill;
       }
-    } catch (_) {}
-
+    }
     return null;
   }
 
-  /// Get month-by-month historical breakdown for a customer
+  /// Get month-by-month historical breakdown for a customer (100% Cloud Firestore)
   Future<List<MonthBillSummary>> getCustomerMonthlyBreakdown(String customerId) async {
-    // 1. Fetch all milk entries for this customer
-    final allEntries = await _milkRepo.getEntriesForCustomer(customerId, limit: 1000).first;
+    await NetworkService.ensureCloudAuth();
+
+    // 1. Fetch all milk entries for this customer from Cloud Firestore
+    final entrySnap = await _firestore
+        .collection('milk_entries')
+        .where('customerId', isEqualTo: customerId)
+        .get(const GetOptions(source: Source.server));
+
+    final allEntries = entrySnap.docs
+        .map((doc) => MilkEntryModel.fromMap(doc.data(), doc.id))
+        .toList();
 
     // 2. Group milk entries by 'YYYY-MM'
     final Map<String, List<MilkEntryModel>> monthMap = {};
@@ -59,19 +67,17 @@ class BillingRepository {
       monthMap.putIfAbsent(ym, () => []).add(e);
     }
 
-    // 3. Fetch all payments for this customer
-    final paymentDocs = _localDb.query('payments', where: (p) => p['customerId'] == customerId);
+    // 3. Fetch all PAID payments for this customer from Cloud Firestore
+    final paymentSnap = await _firestore
+        .collection('payments')
+        .where('customerId', isEqualTo: customerId)
+        .get(const GetOptions(source: Source.server));
+
     final Map<String, double> monthPayments = {};
-    for (final p in paymentDocs) {
-      final dateVal = p['paymentDate'];
-      DateTime? d;
-      if (dateVal is Timestamp) {
-        d = dateVal.toDate();
-      } else if (dateVal is DateTime) {
-        d = dateVal;
-      } else if (dateVal is String) {
-        d = DateTime.tryParse(dateVal);
-      }
+    for (final doc in paymentSnap.docs) {
+      final p = doc.data();
+      if ((p['status'] ?? '').toString() != 'PAID') continue;
+      final d = _parseDate(p['paymentDate']);
       if (d != null) {
         final ym = '${d.year}-${d.month.toString().padLeft(2, '0')}';
         final amt = (p['amount'] ?? 0.0).toDouble();
@@ -79,17 +85,21 @@ class BillingRepository {
       }
     }
 
-    // 4. Fetch existing bills for this customer
-    final billDocs = _localDb.query('monthly_bills', where: (b) => b['customerId'] == customerId);
+    // 4. Fetch existing bills for this customer from Cloud Firestore
+    final billSnap = await _firestore
+        .collection('monthly_bills')
+        .where('customerId', isEqualTo: customerId)
+        .get(const GetOptions(source: Source.server));
+
     final Map<String, MonthlyBillModel> existingBills = {};
-    for (final b in billDocs) {
-      final bill = MonthlyBillModel.fromMap(b, (b['id'] ?? '').toString());
+    for (final doc in billSnap.docs) {
+      final bill = MonthlyBillModel.fromMap(doc.data(), doc.id);
       existingBills[bill.yearMonth] = bill;
     }
 
     // 5. Build summary list
     final List<MonthBillSummary> summaries = [];
-    final sortedKeys = monthMap.keys.toList()..sort((a, b) => b.compareTo(a)); // Descending order
+    final sortedKeys = monthMap.keys.toList()..sort((a, b) => b.compareTo(a));
 
     for (final ym in sortedKeys) {
       final entries = monthMap[ym]!;
@@ -99,7 +109,6 @@ class BillingRepository {
       final paid = monthPayments[ym] ?? 0.0;
       final existing = existingBills[ym];
 
-      // Calculate applied rate (from first entry or customer default)
       final rate = entries.isNotEmpty ? entries.first.ratePerLitre : 60.0;
 
       summaries.add(
@@ -124,36 +133,34 @@ class BillingRepository {
     required int year,
     required int month,
   }) async {
+    await NetworkService.ensureCloudAuth();
+
     final ym = '$year-${month.toString().padLeft(2, '0')}';
     final existing = await getExistingBill(customerId: customer.id, yearMonth: ym);
     final billDocId = existing?.id ?? 'bill_${customer.id}_$ym';
 
-    // 1. Fetch milk entries for this month
+    // 1. Fetch milk entries for this month from Cloud
     final entries = await _milkRepo.getCustomerEntriesForMonth(
       customerId: customer.id,
       year: year,
       month: month,
     );
 
-    // 2. Fetch payments received in this month locally
-    final paymentList = _localDb.query('payments', where: (p) {
-      if (p['customerId'] != customer.id) return false;
-      final dateVal = p['paymentDate'];
-      DateTime? d;
-      if (dateVal is Timestamp) {
-        d = dateVal.toDate();
-      } else if (dateVal is DateTime) {
-        d = dateVal;
-      } else if (dateVal is String) {
-        d = DateTime.tryParse(dateVal);
+    // 2. Fetch payments received in this month from Cloud
+    final paySnap = await _firestore
+        .collection('payments')
+        .where('customerId', isEqualTo: customer.id)
+        .get(const GetOptions(source: Source.server));
+
+    final payments = <PaymentModel>[];
+    for (final doc in paySnap.docs) {
+      final d = _parseDate(doc.data()['paymentDate']);
+      if (d != null && d.year == year && d.month == month) {
+        payments.add(PaymentModel.fromMap(doc.data(), doc.id));
       }
-      if (d == null) return false;
-      return d.year == year && d.month == month;
-    });
+    }
 
-    final payments = paymentList.map((d) => PaymentModel.fromMap(d, (d['id'] ?? '').toString())).toList();
-
-    // 3. Opening balance calculation (fixed double-counting bug)
+    // 3. Opening balance calculation
     double previousBalance = 0.0;
     final prevMonthDate = DateTime(year, month - 1, 1);
     final prevYm = '${prevMonthDate.year}-${prevMonthDate.month.toString().padLeft(2, '0')}';
@@ -178,18 +185,16 @@ class BillingRepository {
       previousOutstandingBalance: previousBalance,
     );
 
-    // 4. Save locally
-    await _localDb.set('monthly_bills', billDocId, bill.toMap());
+    // 4. Save to Cloud Firestore FIRST (Mandatory)
+    await _firestore.collection('monthly_bills').doc(billDocId).set(bill.toMap());
 
-    // 5. Cloud sync in background
-    try {
-      await _firestore.collection('monthly_bills').doc(billDocId).set(bill.toMap());
-    } catch (_) {}
+    // 5. Mirror locally
+    await _localDb.set('monthly_bills', billDocId, bill.toMap());
 
     return bill;
   }
 
-  /// Generate a custom combined bill for selected months
+  /// Generate a custom combined bill for selected months (Cloud Firestore Mandatory)
   Future<MonthlyBillModel> generateMultiMonthBill({
     required CustomerModel customer,
     required List<MonthBillSummary> selectedMonths,
@@ -197,20 +202,18 @@ class BillingRepository {
     if (selectedMonths.isEmpty) {
       throw 'किमान एक महिना निवडणे आवश्यक आहे!';
     }
+    await NetworkService.ensureCloudAuth();
 
-    // Sort selected months ascending
     selectedMonths.sort((a, b) => a.yearMonth.compareTo(b.yearMonth));
 
     double totalLitres = 0.0;
     double totalCharges = 0.0;
     double totalPaid = 0.0;
-    final allEntries = <MilkEntryModel>[];
 
     for (final s in selectedMonths) {
       totalLitres += s.totalLitres;
       totalCharges += s.milkCharges;
       totalPaid += s.paymentsReceived;
-      allEntries.addAll(s.entries);
     }
 
     final netPayable = totalCharges - totalPaid;
@@ -257,13 +260,11 @@ class BillingRepository {
       updatedAt: now,
     );
 
-    // Save locally
-    await _localDb.set('monthly_bills', billDocId, bill.toMap());
+    // 1. Save to Cloud Firestore FIRST (Mandatory)
+    await _firestore.collection('monthly_bills').doc(billDocId).set(bill.toMap());
 
-    // Cloud sync in background
-    try {
-      await _firestore.collection('monthly_bills').doc(billDocId).set(bill.toMap());
-    } catch (_) {}
+    // 2. Mirror locally
+    await _localDb.set('monthly_bills', billDocId, bill.toMap());
 
     return bill;
   }
@@ -277,99 +278,159 @@ class BillingRepository {
   }) async {
     final List<MonthlyBillModel> generated = [];
     for (final customer in customers) {
-      try {
-        final bill = await generateBillForCustomer(customer: customer, year: year, month: month);
-        generated.add(bill);
-      } catch (_) {}
+      final bill = await generateBillForCustomer(customer: customer, year: year, month: month);
+      generated.add(bill);
     }
     return generated;
   }
 
-  /// Delete a bill
+  /// Delete a bill (Cloud Firestore FIRST)
   Future<void> deleteBill(String billId) async {
+    await NetworkService.ensureCloudAuth();
+    await _firestore.collection('monthly_bills').doc(billId).delete();
     await _localDb.delete('monthly_bills', billId);
-    try {
-      await _firestore.collection('monthly_bills').doc(billId).delete();
-    } catch (_) {}
   }
 
-  /// Stream of all monthly bills for an owner for specific month
+  /// Live Cloud Stream of monthly bills for an owner for specific month
   Stream<List<MonthlyBillModel>> getOwnerBillsForMonthStream({
     required String ownerId,
     required String yearMonth,
   }) {
+    if (FirebaseAuth.instance.currentUser == null) {
+      FirebaseAuth.instance.signInAnonymously().ignore();
+    }
+
     final parts = yearMonth.split('-');
     final qYear = int.tryParse(parts[0]) ?? 0;
     final qMonth = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
 
-    return _localDb.stream('monthly_bills', where: (b) {
-      if (b['ownerId'] != ownerId) return false;
-      final ym = (b['yearMonth'] ?? '').toString();
-      final bMonth = (b['month'] ?? 0) as int;
-      final bYear = (b['year'] ?? 0) as int;
-      final matchesYm = ym == yearMonth || ym.contains(yearMonth);
-      final matchesNumeric = (bYear == qYear && bMonth == qMonth);
-      return matchesYm || matchesNumeric;
-    }).map((list) {
-      final bills = list.map((doc) => MonthlyBillModel.fromMap(doc, (doc['id'] ?? '').toString())).toList();
+    return _firestore
+        .collection('monthly_bills')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .map((snap) {
+      final serverIds = <String>{};
+      final bills = <MonthlyBillModel>[];
+
+      for (final doc in snap.docs) {
+        serverIds.add(doc.id);
+        final data = Map<String, dynamic>.from(doc.data());
+        data['id'] = doc.id;
+        _localDb.set('monthly_bills', doc.id, data);
+
+        final ym = (data['yearMonth'] ?? '').toString();
+        final bMonth = (data['month'] ?? 0) as int;
+        final bYear = (data['year'] ?? 0) as int;
+        final matchesYm = ym == yearMonth || ym.contains(yearMonth);
+        final matchesNumeric = (bYear == qYear && bMonth == qMonth);
+        if (matchesYm || matchesNumeric) {
+          bills.add(MonthlyBillModel.fromMap(data, doc.id));
+        }
+      }
+
+      for (final l in _localDb.query('monthly_bills', where: (b) => b['ownerId'] == ownerId)) {
+        final lId = (l['id'] ?? '').toString();
+        if (lId.isNotEmpty && !serverIds.contains(lId)) {
+          _localDb.delete('monthly_bills', lId);
+        }
+      }
+
       bills.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return bills;
     });
   }
 
-  /// Stream of all monthly bills for an owner in a specific month or all months
+  /// Live Cloud Stream of all monthly bills for an owner
   Stream<List<MonthlyBillModel>> getOwnerBillsStream({
     required String ownerId,
     String? yearMonthFilter,
   }) {
-    return _localDb.stream('monthly_bills', where: (b) {
-      if (b['ownerId'] != ownerId) return false;
-      if (yearMonthFilter != null && yearMonthFilter.isNotEmpty) {
-        final ym = (b['yearMonth'] ?? '').toString();
-        return ym == yearMonthFilter || ym.contains(yearMonthFilter);
+    if (FirebaseAuth.instance.currentUser == null) {
+      FirebaseAuth.instance.signInAnonymously().ignore();
+    }
+
+    return _firestore
+        .collection('monthly_bills')
+        .where('ownerId', isEqualTo: ownerId)
+        .snapshots()
+        .map((snap) {
+      final bills = <MonthlyBillModel>[];
+      for (final doc in snap.docs) {
+        final data = Map<String, dynamic>.from(doc.data());
+        data['id'] = doc.id;
+        _localDb.set('monthly_bills', doc.id, data);
+        if (yearMonthFilter != null && yearMonthFilter.isNotEmpty) {
+          final ym = (data['yearMonth'] ?? '').toString();
+          if (ym == yearMonthFilter || ym.contains(yearMonthFilter)) {
+            bills.add(MonthlyBillModel.fromMap(data, doc.id));
+          }
+        } else {
+          bills.add(MonthlyBillModel.fromMap(data, doc.id));
+        }
       }
-      return true;
-    }).map((list) {
-      final bills = list.map((doc) => MonthlyBillModel.fromMap(doc, (doc['id'] ?? '').toString())).toList();
       bills.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return bills;
     });
   }
 
-  /// Stream of bills for a customer
+  /// Live Cloud Stream of bills for a customer
   Stream<List<MonthlyBillModel>> getCustomerBillsStream(String customerId) {
-    return _localDb.stream('monthly_bills', where: (b) {
-      return b['customerId'] == customerId;
-    }).map((list) {
-      final bills = list.map((doc) => MonthlyBillModel.fromMap(doc, (doc['id'] ?? '').toString())).toList();
+    if (FirebaseAuth.instance.currentUser == null) {
+      FirebaseAuth.instance.signInAnonymously().ignore();
+    }
+
+    return _firestore
+        .collection('monthly_bills')
+        .where('customerId', isEqualTo: customerId)
+        .snapshots()
+        .map((snap) {
+      final bills = <MonthlyBillModel>[];
+      for (final doc in snap.docs) {
+        final data = Map<String, dynamic>.from(doc.data());
+        data['id'] = doc.id;
+        _localDb.set('monthly_bills', doc.id, data);
+        bills.add(MonthlyBillModel.fromMap(data, doc.id));
+      }
       bills.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
       return bills;
     });
   }
 
-  /// Sync latest customer bills from Cloud Firestore to localDb
+  /// Sync latest customer bills from Cloud Firestore
   Future<void> refreshCustomerBills(String customerId) async {
-    try {
-      final snap = await _firestore
-          .collection('monthly_bills')
-          .where('customerId', isEqualTo: customerId)
-          .get();
-      for (final doc in snap.docs) {
-        await _localDb.set('monthly_bills', doc.id, doc.data());
+    await NetworkService.ensureCloudAuth();
+    final snap = await _firestore
+        .collection('monthly_bills')
+        .where('customerId', isEqualTo: customerId)
+        .get(const GetOptions(source: Source.server));
+    final serverIds = snap.docs.map((d) => d.id).toSet();
+    for (final doc in snap.docs) {
+      await _localDb.set('monthly_bills', doc.id, doc.data());
+    }
+    for (final l in _localDb.query('monthly_bills', where: (b) => b['customerId'] == customerId)) {
+      final lId = (l['id'] ?? '').toString();
+      if (lId.isNotEmpty && !serverIds.contains(lId)) {
+        await _localDb.delete('monthly_bills', lId);
       }
-    } catch (_) {}
+    }
   }
 
-  /// Sync owner bills from Cloud Firestore to localDb
+  /// Sync owner bills from Cloud Firestore
   Future<void> syncOwnerBillsFromCloud(String ownerId) async {
-    try {
-      final snap = await _firestore
-          .collection('monthly_bills')
-          .where('ownerId', isEqualTo: ownerId)
-          .get();
-      for (final doc in snap.docs) {
-        await _localDb.set('monthly_bills', doc.id, doc.data());
+    await NetworkService.ensureCloudAuth();
+    final snap = await _firestore
+        .collection('monthly_bills')
+        .where('ownerId', isEqualTo: ownerId)
+        .get(const GetOptions(source: Source.server));
+    final serverIds = snap.docs.map((d) => d.id).toSet();
+    for (final doc in snap.docs) {
+      await _localDb.set('monthly_bills', doc.id, doc.data());
+    }
+    for (final l in _localDb.query('monthly_bills', where: (b) => b['ownerId'] == ownerId)) {
+      final lId = (l['id'] ?? '').toString();
+      if (lId.isNotEmpty && !serverIds.contains(lId)) {
+        await _localDb.delete('monthly_bills', lId);
       }
-    } catch (_) {}
+    }
   }
 }

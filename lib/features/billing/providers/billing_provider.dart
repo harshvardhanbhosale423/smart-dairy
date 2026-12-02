@@ -37,9 +37,8 @@ class BillingProvider extends ChangeNotifier {
   void listenToOwnerBills(String ownerId) {
     _billsSub?.cancel();
     _isLoading = true;
+    _errorMessage = null;
     notifyListeners();
-
-    _repository.syncOwnerBillsFromCloud(ownerId);
 
     _billsSub = _repository.getOwnerBillsForMonthStream(
       ownerId: ownerId,

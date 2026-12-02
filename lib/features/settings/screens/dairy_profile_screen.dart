@@ -7,6 +7,7 @@ import '../../../core/utils/validators.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/custom_text_field.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 import '../../auth/providers/auth_provider.dart';
 
 class DairyProfileScreen extends StatefulWidget {
@@ -48,8 +49,32 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
     final user = context.read<AuthProvider>().currentUser;
     if (user == null) return;
 
+    try {
+      await NetworkService.ensureCloudAuth();
+      final doc = await FirebaseFirestore.instance
+          .collection('dairy_profiles')
+          .doc(user.uid)
+          .get(const GetOptions(source: Source.server));
+      if (doc.exists && doc.data() != null) {
+        final data = doc.data()!;
+        await LocalDatabaseService().set('dairy_profiles', user.uid, data);
+        if (mounted) {
+          setState(() {
+            _dairyNameController.text = data['dairyName'] ?? '';
+            _ownerNameController.text = data['ownerName'] ?? '';
+            _cowCountController.text = (data['cowCount'] ?? 5).toString();
+            _rateController.text = (data['defaultMilkRate'] ?? 60.0).toString();
+            _addressController.text = data['address'] ?? '';
+            _upiController.text = data['ownerUpiId'] ?? '';
+            _holderNameController.text = data['accountHolderName'] ?? data['ownerName'] ?? '';
+          });
+        }
+        return;
+      }
+    } catch (_) {}
+
     final localData = LocalDatabaseService().get('dairy_profiles', user.uid);
-    if (localData != null) {
+    if (localData != null && mounted) {
       setState(() {
         _dairyNameController.text = localData['dairyName'] ?? '';
         _ownerNameController.text = localData['ownerName'] ?? '';
@@ -59,25 +84,7 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
         _upiController.text = localData['ownerUpiId'] ?? '';
         _holderNameController.text = localData['accountHolderName'] ?? localData['ownerName'] ?? '';
       });
-      return;
     }
-
-    try {
-      final doc = await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).get();
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
-        await LocalDatabaseService().set('dairy_profiles', user.uid, data);
-        setState(() {
-          _dairyNameController.text = data['dairyName'] ?? '';
-          _ownerNameController.text = data['ownerName'] ?? '';
-          _cowCountController.text = (data['cowCount'] ?? 5).toString();
-          _rateController.text = (data['defaultMilkRate'] ?? 60.0).toString();
-          _addressController.text = data['address'] ?? '';
-          _upiController.text = data['ownerUpiId'] ?? '';
-          _holderNameController.text = data['accountHolderName'] ?? data['ownerName'] ?? '';
-        });
-      }
-    } catch (_) {}
   }
 
   @override
@@ -101,7 +108,9 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
     setState(() => _isLoading = true);
 
     final profileData = {
+      'id': user.uid,
       'ownerId': user.uid,
+      'ownerPhone': user.phone,
       'dairyName': _dairyNameController.text.trim(),
       'ownerName': _ownerNameController.text.trim(),
       'cowCount': int.tryParse(_cowCountController.text.trim()) ?? 5,
@@ -112,24 +121,28 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
       'updatedAt': Timestamp.now(),
     };
 
-    // 1. Save locally
-    await LocalDatabaseService().set('dairy_profiles', user.uid, profileData);
-
-    // 2. Safe background cloud sync
     try {
+      await NetworkService.ensureCloudAuth();
       await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).set(
         profileData,
         SetOptions(merge: true),
       );
-    } catch (_) {}
+      await LocalDatabaseService().set('dairy_profiles', user.uid, profileData);
 
-    setState(() => _isLoading = false);
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Dairy profile updated successfully!'), backgroundColor: AppColors.success),
-      );
-      Navigator.pop(context);
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('डेअरी माहिती यशस्वीरीत्या अपडेट झाली!'), backgroundColor: AppColors.success),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सेव्ह करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+        );
+      }
     }
   }
 

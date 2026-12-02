@@ -38,6 +38,7 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
   late TextEditingController _notesController;
 
   bool _isZeroMilk = false;
+  bool _isSubmitting = false;
   double _calculatedTotalQty = 0.0;
   double _calculatedAmount = 0.0;
 
@@ -132,6 +133,7 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
   }
 
   void _onSaveEntry() async {
+    if (_isSubmitting) return;
     if (_selectedCustomer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('select_customer')), backgroundColor: AppColors.error),
@@ -143,6 +145,8 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
 
     final user = context.read<AuthProvider>().currentUser;
     if (user == null) return;
+
+    setState(() => _isSubmitting = true);
 
     final entryProvider = context.read<MilkEntryProvider>();
     final morning = _isZeroMilk ? 0.0 : (double.tryParse(_morningController.text.trim()) ?? 0.0);
@@ -159,6 +163,8 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
       isZeroMilk: _isZeroMilk,
       notes: _notesController.text.trim(),
     );
+
+    if (mounted) setState(() => _isSubmitting = false);
 
     if (success && mounted) {
       final savedEntry = MilkEntryModel.create(
@@ -329,7 +335,9 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
                         Text('${context.tr('select_customer')} *', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 6),
                         DropdownButtonFormField<CustomerModel>(
-                          value: _selectedCustomer,
+                          value: (_selectedCustomer != null && activeCustomers.any((c) => c.id == _selectedCustomer!.id))
+                              ? activeCustomers.firstWhere((c) => c.id == _selectedCustomer!.id)
+                              : null,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             prefixIcon: Icon(Icons.person_rounded, size: 20),
@@ -467,7 +475,7 @@ class _DailyMilkEntryScreenState extends State<DailyMilkEntryScreen> {
                     CustomButton(
                       text: context.tr('save'),
                       icon: Icons.check_circle_rounded,
-                      isLoading: entryProvider.isLoading,
+                      isLoading: _isSubmitting || entryProvider.isLoading,
                       onPressed: _onSaveEntry,
                     ),
 

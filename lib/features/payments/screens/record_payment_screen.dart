@@ -37,6 +37,7 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
   late TextEditingController _notesController;
 
   String _paymentMethod = 'CASH'; // 'CASH', 'UPI', 'BANK_TRANSFER'
+  bool _isSubmitting = false;
 
   @override
   void initState() {
@@ -62,6 +63,7 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
   }
 
   void _onSavePayment() async {
+    if (_isSubmitting) return;
     if (_selectedCustomer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.tr('select_customer')), backgroundColor: AppColors.error),
@@ -73,6 +75,8 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
 
     final user = context.read<AuthProvider>().currentUser;
     if (user == null) return;
+
+    setState(() => _isSubmitting = true);
 
     final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
     final paymentProvider = context.read<PaymentProvider>();
@@ -101,10 +105,13 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
         ),
       );
       Navigator.pop(context);
-    } else if (paymentProvider.errorMessage != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(paymentProvider.errorMessage!), backgroundColor: AppColors.error),
-      );
+    } else {
+      if (mounted) setState(() => _isSubmitting = false);
+      if (paymentProvider.errorMessage != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(paymentProvider.errorMessage!), backgroundColor: AppColors.error),
+        );
+      }
     }
   }
 
@@ -133,7 +140,9 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
                     Text('${context.tr('select_customer')} *', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<CustomerModel>(
-                      value: _selectedCustomer,
+                      value: (_selectedCustomer != null && customers.any((c) => c.id == _selectedCustomer!.id))
+                          ? customers.firstWhere((c) => c.id == _selectedCustomer!.id)
+                          : null,
                       isExpanded: true,
                       decoration: const InputDecoration(prefixIcon: Icon(Icons.person_rounded, size: 20)),
                       hint: Text(context.tr('select_customer')),
@@ -213,7 +222,7 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
                 CustomButton(
                   text: 'Confirm & Credit Ledger / जमा नोंद करा',
                   icon: Icons.check_circle_rounded,
-                  isLoading: paymentProvider.isLoading,
+                  isLoading: _isSubmitting || paymentProvider.isLoading,
                   onPressed: _onSavePayment,
                 ),
               ],

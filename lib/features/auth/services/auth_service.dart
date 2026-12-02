@@ -7,6 +7,7 @@ import '../models/user_model.dart';
 import '../../customers/models/customer_model.dart';
 import '../../../core/utils/security_helper.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -17,94 +18,160 @@ class AuthService {
 
   User? get currentFirebaseUser => _auth.currentUser;
 
-  /// Ensure an anonymous Firebase Auth session exists so Firestore rules allow reads/writes
+  /// Ensure device is online and an anonymous Firebase Auth session exists
   Future<void> _ensureFirebaseAuth() async {
-    try {
-      if (_auth.currentUser == null) {
-        await _auth.signInAnonymously();
-      }
-    } catch (_) {}
+    await NetworkService.ensureCloudAuth();
   }
 
-  /// Login using Username or Mobile Number and Password with 5-attempt rate limiting
+  /// Login using Username or Mobile Number and Password (100% Cloud Firestore)
   Future<UserModel> loginWithUsernameAndPassword({
     required String identifier,
     required String password,
   }) async {
     await _ensureFirebaseAuth();
 
-    final cleanId = identifier.trim().toLowerCase();
-    final cleanPhone = identifier.trim().replaceAll(RegExp(r'\D'), '');
+    final rawClean = identifier.trim().toLowerCase().replaceAll(' ', '');
+    final cleanUsername = rawClean.startsWith('@') ? rawClean.substring(1) : rawClean;
+    final rawDigits = identifier.trim().replaceAll(RegExp(r'\D'), '');
+    final phone10 = NetworkService.normalizePhone(identifier);
+    final lockoutKey = cleanUsername.isNotEmpty ? cleanUsername : phone10;
 
     // 1. Check if identifier/device is locked out
-    final lockout = await SecurityHelper.checkLockout(cleanId);
+    final lockout = await SecurityHelper.checkLockout(lockoutKey);
     if (lockout.isLocked) {
       throw 'सुरक्षिततेसाठी हे खाते १५ मिनिटांसाठी लॉक करण्यात आले आहे. कृपया ${lockout.formattedRemainingTime} नंतर पुन्हा प्रयत्न करा.';
     }
 
-    Map<String, dynamic>? userMap;
-    String? userDocId;
+    // 2. Query Cloud Firestore (Server-first so credentials from any device work immediately)
+    final Map<String, Map<String, dynamic>> candidateUsers = {};
 
-    // 2. Query Local Database first (works 100% offline, immune to permission denied)
-    final localUsers = _localDb.query('users', where: (u) {
-      final uName = (u['username'] ?? '').toString().trim().toLowerCase();
-      final uPhone = (u['phone'] ?? '').toString().trim();
-      return uName == cleanId || (cleanPhone.isNotEmpty && uPhone.endsWith(cleanPhone));
-    });
-
-    if (localUsers.isNotEmpty) {
-      userMap = localUsers.first;
-      userDocId = (userMap['uid'] ?? userMap['id'] ?? '').toString();
-    } else {
-      // 3. Fallback to Cloud Firestore
-      try {
-        var snap = await _firestore
+    try {
+      if (cleanUsername.isNotEmpty) {
+        final snap = await _firestore
             .collection('users')
-            .where('username', isEqualTo: cleanId)
-            .limit(1)
-            .get();
+            .where('username', isEqualTo: cleanUsername)
+            .get(const GetOptions(source: Source.server));
+        for (final doc in snap.docs) {
+          candidateUsers[doc.id] = doc.data();
+        }
+      }
 
-        if (snap.docs.isEmpty && cleanPhone.isNotEmpty) {
-          var phoneQuery = cleanPhone;
-          if (phoneQuery.length > 10) {
-            phoneQuery = phoneQuery.substring(phoneQuery.length - 10);
-          }
-          snap = await _firestore
-              .collection('users')
-              .where('phone', isEqualTo: phoneQuery)
-              .limit(1)
-              .get();
+      if (phone10.isNotEmpty) {
+        final snap10 = await _firestore
+            .collection('users')
+            .where('phone', isEqualTo: phone10)
+            .get(const GetOptions(source: Source.server));
+        for (final doc in snap10.docs) {
+          candidateUsers[doc.id] = doc.data();
         }
 
-        if (snap.docs.isNotEmpty) {
-          userDocId = snap.docs.first.id;
-          userMap = snap.docs.first.data();
-          await _localDb.set('users', userDocId, userMap);
+        if (rawDigits.isNotEmpty && rawDigits != phone10) {
+          final snapRaw = await _firestore
+              .collection('users')
+              .where('phone', isEqualTo: rawDigits)
+              .get(const GetOptions(source: Source.server));
+          for (final doc in snapRaw.docs) {
+            candidateUsers[doc.id] = doc.data();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Cloud login query error: $e');
+      throw 'सर्व्हरशी संपर्क होऊ शकला नाही. कृपया इंटरनेट तपासून पुन्हा प्रयत्न करा.';
+    }
+
+    // 3. Fallback: Check 'customers' collection if owner created customer without a synced 'users' doc
+    if (candidateUsers.isEmpty) {
+      try {
+        final List<QueryDocumentSnapshot<Map<String, dynamic>>> custDocs = [];
+        if (cleanUsername.isNotEmpty) {
+          final cSnap = await _firestore
+              .collection('customers')
+              .where('username', isEqualTo: cleanUsername)
+              .get(const GetOptions(source: Source.server));
+          custDocs.addAll(cSnap.docs);
+        }
+        if (phone10.isNotEmpty) {
+          final cPhoneSnap = await _firestore
+              .collection('customers')
+              .where('phone', isEqualTo: phone10)
+              .get(const GetOptions(source: Source.server));
+          custDocs.addAll(cPhoneSnap.docs);
+        }
+
+        for (final cDoc in custDocs) {
+          final cData = cDoc.data();
+          final storedPass = (cData['password'] ?? '').toString();
+          if (storedPass.isNotEmpty && SecurityHelper.verifyPassword(password, storedPass)) {
+            final healedUid = (cData['userId'] != null && cData['userId'].toString().isNotEmpty)
+                ? cData['userId'].toString()
+                : 'cust_user_${cDoc.id}';
+            final cUsername = NetworkService.normalizeUsername(
+                (cData['username'] ?? cData['phone'] ?? cleanUsername).toString());
+            final cPhone = NetworkService.normalizePhone((cData['phone'] ?? phone10).toString());
+
+            final healedUserMap = <String, dynamic>{
+              'uid': healedUid,
+              'phone': cPhone,
+              'username': cUsername,
+              'password': SecurityHelper.hashPassword(password.trim()),
+              'role': 'customer',
+              'status': 'approved',
+              'name': (cData['name'] ?? '').toString(),
+              'dairyId': (cData['ownerId'] ?? '').toString(),
+              'customerId': cDoc.id,
+              'morningQuota': (cData['morningQuota'] ?? 1.0).toDouble(),
+              'eveningQuota': (cData['eveningQuota'] ?? 1.0).toDouble(),
+              'address': (cData['address'] ?? '').toString(),
+              'createdAt': Timestamp.now(),
+            };
+
+            await _firestore.collection('users').doc(healedUid).set(healedUserMap);
+            if (cData['userId'] == null || cData['userId'].toString().isEmpty) {
+              await _firestore.collection('customers').doc(cDoc.id).update({'userId': healedUid});
+            }
+            candidateUsers[healedUid] = healedUserMap;
+            break;
+          }
         }
       } catch (e) {
-        debugPrint('Firestore query note: $e');
+        debugPrint('Customer fallback lookup note: $e');
       }
     }
 
-    if (userMap == null || userDocId == null || userDocId.isEmpty) {
-      final remaining = await SecurityHelper.recordFailedAttempt(cleanId);
+    if (candidateUsers.isEmpty) {
+      final remaining = await SecurityHelper.recordFailedAttempt(lockoutKey);
       if (remaining == 0) {
         throw 'तुम्ही ५ वेळा चुकीची माहिती टाकली आहे! सुरक्षिततेसाठी हे खाते १५ मिनिटांसाठी लॉक करण्यात आले आहे.';
       }
       throw 'युझरनेम किंवा मोबाईल नंबर सापडला नाही! (शिल्लक प्रयत्न: $remaining/5)';
     }
 
-    final user = UserModel.fromMap(userMap, userDocId);
+    // 4. Find matching candidate (prioritize approved accounts matching the password)
+    final parsedCandidates = candidateUsers.entries
+        .map((e) => UserModel.fromMap(e.value, e.key))
+        .toList();
 
-    // 4. Verify Password (supports SHA-256 and legacy plain text)
-    final isValid = SecurityHelper.verifyPassword(password, user.password);
-    if (!isValid) {
-      final remaining = await SecurityHelper.recordFailedAttempt(cleanId);
+    final passwordMatches = parsedCandidates
+        .where((u) => SecurityHelper.verifyPassword(password, u.password))
+        .toList();
+
+    if (passwordMatches.isEmpty) {
+      final remaining = await SecurityHelper.recordFailedAttempt(lockoutKey);
       if (remaining == 0) {
         throw 'तुम्ही सलग ५ वेळा चुकीचा पासवर्ड टाकला आहे! सुरक्षिततेसाठी हे खाते १५ मिनिटांसाठी लॉक करण्यात आले आहे.';
       }
       throw 'चुकीचा पासवर्ड! कृपया पुन्हा प्रयत्न करा. (शिल्लक प्रयत्न: $remaining/5)';
     }
+
+    // Prefer approved account if multiple matches share the same phone
+    passwordMatches.sort((a, b) {
+      if (a.isApproved && !b.isApproved) return -1;
+      if (!a.isApproved && b.isApproved) return 1;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+
+    final user = passwordMatches.first;
 
     // 5. Check Approval Status for Customers
     if (user.isCustomer) {
@@ -117,17 +184,50 @@ class AuthService {
     }
 
     // 6. Successful login: Reset attempt counter immediately
-    await SecurityHelper.resetAttempts(cleanId);
+    await SecurityHelper.resetAttempts(lockoutKey);
 
-    // Upgrade plain text password to SHA-256 hash locally & on cloud
+    // Upgrade plain text password to SHA-256 hash on cloud & local
     final hashed = SecurityHelper.hashPassword(password.trim());
     if (user.password.trim() == password.trim() && user.password != hashed) {
-      await _localDb.update('users', user.uid, {'password': hashed});
+      await _firestore.collection('users').doc(user.uid).update({
+        'password': hashed,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
+
+    // 7. Sync logged-in user and related profile to local mirror
+    final syncedUserMap = Map<String, dynamic>.from(candidateUsers[user.uid]!);
+    syncedUserMap['password'] = hashed;
+    await _localDb.set('users', user.uid, syncedUserMap);
+
+    if (user.isOwner) {
       try {
-        await _firestore.collection('users').doc(user.uid).update({
-          'password': hashed,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
+        final dSnap = await _firestore
+            .collection('dairy_profiles')
+            .doc(user.uid)
+            .get(const GetOptions(source: Source.server));
+        if (dSnap.exists && dSnap.data() != null) {
+          await _localDb.set('dairy_profiles', user.uid, dSnap.data()!);
+        }
+      } catch (_) {}
+    } else if (user.isCustomer && user.customerId != null && user.customerId!.isNotEmpty) {
+      try {
+        final cSnap = await _firestore
+            .collection('customers')
+            .doc(user.customerId!)
+            .get(const GetOptions(source: Source.server));
+        if (cSnap.exists && cSnap.data() != null) {
+          await _localDb.set('customers', user.customerId!, cSnap.data()!);
+        }
+        if (user.dairyId != null && user.dairyId!.isNotEmpty) {
+          final dSnap = await _firestore
+              .collection('dairy_profiles')
+              .doc(user.dairyId!)
+              .get(const GetOptions(source: Source.server));
+          if (dSnap.exists && dSnap.data() != null) {
+            await _localDb.set('dairy_profiles', user.dairyId!, dSnap.data()!);
+          }
+        }
       } catch (_) {}
     }
 
@@ -135,10 +235,10 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefUserKey, user.uid);
 
-    return user;
+    return user.copyWith(password: hashed);
   }
 
-  /// Register Owner Account
+  /// Register Owner Account (100% Cloud Firestore)
   Future<UserModel> registerOwner({
     required String username,
     required String password,
@@ -152,17 +252,33 @@ class AuthService {
   }) async {
     await _ensureFirebaseAuth();
 
-    final cleanUsername = username.trim().toLowerCase();
-    var cleanPhone = phone.trim().replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.length > 10) cleanPhone = cleanPhone.substring(cleanPhone.length - 10);
+    final cleanUsername = NetworkService.normalizeUsername(username);
+    final cleanPhone = NetworkService.normalizePhone(phone);
 
-    // Check if username already taken locally or on cloud
-    final localExisting = _localDb.query('users', where: (u) => (u['username'] ?? '').toString().toLowerCase() == cleanUsername);
-    if (localExisting.isNotEmpty) {
+    // Check username uniqueness on Cloud Firestore
+    final existingUserSnap = await _firestore
+        .collection('users')
+        .where('username', isEqualTo: cleanUsername)
+        .limit(1)
+        .get(const GetOptions(source: Source.server));
+    if (existingUserSnap.docs.isNotEmpty) {
       throw 'हे युझरनेम आधीच वापरले आहे! कृपया दुसरे युझरनेम निवडा.';
     }
 
-    final uid = _auth.currentUser?.uid ?? 'owner_${DateTime.now().millisecondsSinceEpoch}';
+    // Check if an owner already registered with this phone
+    if (cleanPhone.isNotEmpty) {
+      final existingOwnerPhone = await _firestore
+          .collection('users')
+          .where('phone', isEqualTo: cleanPhone)
+          .where('role', isEqualTo: 'owner')
+          .limit(1)
+          .get(const GetOptions(source: Source.server));
+      if (existingOwnerPhone.docs.isNotEmpty) {
+        throw 'या मोबाईल नंबरवर आधीच डेअरी मालक खाते नोंदणीकृत आहे!';
+      }
+    }
+
+    final uid = 'owner_${DateTime.now().millisecondsSinceEpoch}_${cleanUsername.replaceAll(RegExp(r'[^a-z0-9]'), '')}';
     final hashedPassword = SecurityHelper.hashPassword(password.trim());
     final user = UserModel(
       uid: uid,
@@ -190,19 +306,15 @@ class AuthService {
       'updatedAt': Timestamp.now(),
     };
 
-    // 1. Save to Local Database (immediate, 100% reliable)
+    // 1. Save to Cloud Firestore FIRST (Mandatory)
+    final batch = _firestore.batch();
+    batch.set(_firestore.collection('users').doc(uid), user.toMap());
+    batch.set(_firestore.collection('dairy_profiles').doc(uid), dairyProfile);
+    await batch.commit();
+
+    // 2. Mirror locally
     await _localDb.set('users', uid, user.toMap());
     await _localDb.set('dairy_profiles', uid, dairyProfile);
-
-    // 2. Safe background cloud sync
-    try {
-      final batch = _firestore.batch();
-      batch.set(_firestore.collection('users').doc(uid), user.toMap());
-      batch.set(_firestore.collection('dairy_profiles').doc(uid), dairyProfile);
-      await batch.commit();
-    } catch (e) {
-      debugPrint('Cloud sync note: $e');
-    }
 
     // 3. Save session
     final prefs = await SharedPreferences.getInstance();
@@ -211,7 +323,7 @@ class AuthService {
     return user;
   }
 
-  /// Customer Self-Registration (Pending Owner Approval)
+  /// Customer Self-Registration (Pending Owner Approval, 100% Cloud Firestore)
   Future<UserModel> registerCustomerSelf({
     required String name,
     required String phone,
@@ -224,14 +336,33 @@ class AuthService {
   }) async {
     await _ensureFirebaseAuth();
 
-    final cleanUsername = username.trim().toLowerCase();
-    var cleanPhone = phone.trim().replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.length > 10) cleanPhone = cleanPhone.substring(cleanPhone.length - 10);
+    final cleanUsername = NetworkService.normalizeUsername(username);
+    final cleanPhone = NetworkService.normalizePhone(phone);
 
-    // Check if username is taken
-    final localExisting = _localDb.query('users', where: (u) => (u['username'] ?? '').toString().toLowerCase() == cleanUsername);
-    if (localExisting.isNotEmpty) {
+    // Check username uniqueness on Cloud Firestore
+    final existingSnap = await _firestore
+        .collection('users')
+        .where('username', isEqualTo: cleanUsername)
+        .limit(1)
+        .get(const GetOptions(source: Source.server));
+    if (existingSnap.docs.isNotEmpty) {
       throw 'हे युझरनेम आधीच वापरले आहे! कृपया दुसरे युझरनेम निवडा.';
+    }
+
+    // Check if an approved/pending customer already exists in this dairy with same phone
+    if (cleanPhone.isNotEmpty) {
+      final existingCustSnap = await _firestore
+          .collection('users')
+          .where('dairyId', isEqualTo: dairyId)
+          .where('phone', isEqualTo: cleanPhone)
+          .get(const GetOptions(source: Source.server));
+      final activeOrPending = existingCustSnap.docs.any((d) {
+        final st = (d.data()['status'] ?? '').toString();
+        return st == 'approved' || st == 'pending';
+      });
+      if (activeOrPending) {
+        throw 'या मोबाईल नंबरवर या डेअरीमध्ये खाते आधीच नोंदवलेले आहे!';
+      }
     }
 
     final uid = 'cust_reg_${DateTime.now().millisecondsSinceEpoch}';
@@ -241,7 +372,7 @@ class AuthService {
       username: cleanUsername,
       password: SecurityHelper.hashPassword(password.trim()),
       role: 'customer',
-      status: 'pending', // Requires Owner approval
+      status: 'pending',
       name: name.trim(),
       dairyId: dairyId,
       address: address.trim(),
@@ -250,13 +381,11 @@ class AuthService {
       createdAt: DateTime.now(),
     );
 
-    // 1. Save locally
-    await _localDb.set('users', uid, user.toMap());
+    // 1. Save to Cloud Firestore FIRST (Mandatory)
+    await _firestore.collection('users').doc(uid).set(user.toMap());
 
-    // 2. Safe background cloud sync
-    try {
-      await _firestore.collection('users').doc(uid).set(user.toMap());
-    } catch (_) {}
+    // 2. Mirror locally
+    await _localDb.set('users', uid, user.toMap());
 
     return user;
   }
@@ -270,9 +399,29 @@ class AuthService {
   }) async {
     await _ensureFirebaseAuth();
 
-    final cleanUsername = username.trim().toLowerCase();
-    var cleanPhone = customer.phone.trim().replaceAll(RegExp(r'\D'), '');
-    if (cleanPhone.length > 10) cleanPhone = cleanPhone.substring(cleanPhone.length - 10);
+    final cleanUsername = NetworkService.normalizeUsername(username);
+    final cleanPhone = NetworkService.normalizePhone(customer.phone);
+    final cleanPass = password.trim().isNotEmpty ? password.trim() : '123456';
+
+    // Check duplicates
+    final dupCust = await _firestore
+        .collection('customers')
+        .where('ownerId', isEqualTo: ownerId)
+        .where('phone', isEqualTo: cleanPhone)
+        .limit(1)
+        .get(const GetOptions(source: Source.server));
+    if (dupCust.docs.isNotEmpty) {
+      throw 'हा मोबाईल नंबर ($cleanPhone) असलेला ग्राहक आधीच जोडलेला आहे!';
+    }
+
+    final dupUser = await _firestore
+        .collection('users')
+        .where('username', isEqualTo: cleanUsername)
+        .limit(1)
+        .get(const GetOptions(source: Source.server));
+    if (dupUser.docs.isNotEmpty) {
+      throw 'हे युझरनेम ($cleanUsername) आधीच वापरले आहे!';
+    }
 
     final custId = 'cust_${DateTime.now().millisecondsSinceEpoch}';
     final userId = 'user_${DateTime.now().millisecondsSinceEpoch}';
@@ -280,15 +429,16 @@ class AuthService {
     final customerWithCredentials = customer.copyWith(
       id: custId,
       userId: userId,
+      phone: cleanPhone,
       username: cleanUsername,
-      password: password.trim(),
+      password: cleanPass,
     );
 
     final user = UserModel(
       uid: userId,
       phone: cleanPhone,
       username: cleanUsername,
-      password: SecurityHelper.hashPassword(password.trim()),
+      password: SecurityHelper.hashPassword(cleanPass),
       role: 'customer',
       status: 'approved',
       name: customer.name.trim(),
@@ -300,41 +450,61 @@ class AuthService {
       createdAt: DateTime.now(),
     );
 
-    // 1. Save locally
+    // 1. Save to Cloud Firestore FIRST (Mandatory)
+    final batch = _firestore.batch();
+    batch.set(_firestore.collection('customers').doc(custId), customerWithCredentials.toMap());
+    batch.set(_firestore.collection('users').doc(userId), user.toMap());
+    await batch.commit();
+
+    // 2. Mirror locally
     await _localDb.set('customers', custId, customerWithCredentials.toMap());
     await _localDb.set('users', userId, user.toMap());
-
-    // 2. Cloud sync
-    try {
-      final batch = _firestore.batch();
-      batch.set(_firestore.collection('customers').doc(custId), customerWithCredentials.toMap());
-      batch.set(_firestore.collection('users').doc(userId), user.toMap());
-      await batch.commit();
-    } catch (_) {}
 
     return custId;
   }
 
-  /// Approve Self-Registered Customer by Dairy Owner
+  /// Approve Self-Registered Customer by Dairy Owner (Idempotent, prevents duplicates)
   Future<void> approveCustomer({
     required UserModel pendingUser,
     required double milkRate,
     double? morningQuota,
     double? eveningQuota,
   }) async {
-    final custId = 'cust_${DateTime.now().millisecondsSinceEpoch}';
+    await _ensureFirebaseAuth();
+
+    final ownerId = pendingUser.dairyId ?? '';
+    final cleanPhone = NetworkService.normalizePhone(pendingUser.phone);
+    final cleanUsername = NetworkService.normalizeUsername(pendingUser.username);
     final morning = morningQuota ?? pendingUser.morningQuota ?? 1.0;
     final evening = eveningQuota ?? pendingUser.eveningQuota ?? 1.0;
 
+    // Deterministic ID per pending user prevents duplicates on double-tap
+    String custId = (pendingUser.customerId != null && pendingUser.customerId!.isNotEmpty)
+        ? pendingUser.customerId!
+        : 'cust_${pendingUser.uid}';
+
+    // Check if customer already exists by phone for this dairy owner
+    if (ownerId.isNotEmpty && cleanPhone.isNotEmpty) {
+      final existingByPhone = await _firestore
+          .collection('customers')
+          .where('ownerId', isEqualTo: ownerId)
+          .where('phone', isEqualTo: cleanPhone)
+          .limit(1)
+          .get(const GetOptions(source: Source.server));
+      if (existingByPhone.docs.isNotEmpty) {
+        custId = existingByPhone.docs.first.id;
+      }
+    }
+
     final customer = CustomerModel(
       id: custId,
-      ownerId: pendingUser.dairyId ?? '',
+      ownerId: ownerId,
       userId: pendingUser.uid,
-      name: pendingUser.name ?? '',
-      phone: pendingUser.phone,
-      username: pendingUser.username,
+      name: (pendingUser.name ?? '').trim(),
+      phone: cleanPhone,
+      username: cleanUsername,
       password: pendingUser.password,
-      address: pendingUser.address ?? '',
+      address: (pendingUser.address ?? '').trim(),
       morningQuota: morning,
       eveningQuota: evening,
       milkRate: milkRate,
@@ -345,120 +515,183 @@ class AuthService {
       updatedAt: DateTime.now(),
     );
 
-    // 1. Update locally
-    await _localDb.set('customers', custId, customer.toMap());
+    final custData = customer.toMap();
+    custData['openingBalance'] = 0.0;
+
+    // 1. Save to Cloud Firestore FIRST (Mandatory)
+    final batch = _firestore.batch();
+    batch.set(_firestore.collection('customers').doc(custId), custData, SetOptions(merge: true));
+    batch.set(_firestore.collection('users').doc(pendingUser.uid), {
+      'status': 'approved',
+      'customerId': custId,
+      'phone': cleanPhone,
+      'username': cleanUsername,
+      'morningQuota': morning,
+      'eveningQuota': evening,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await batch.commit();
+
+    // 2. Mirror locally
+    await _localDb.set('customers', custId, custData);
     await _localDb.update('users', pendingUser.uid, {
       'status': 'approved',
       'customerId': custId,
+      'phone': cleanPhone,
+      'username': cleanUsername,
       'morningQuota': morning,
       'eveningQuota': evening,
       'updatedAt': Timestamp.now(),
     });
-
-    // 2. Cloud sync
-    try {
-      final batch = _firestore.batch();
-      batch.set(_firestore.collection('customers').doc(custId), customer.toMap());
-      batch.update(_firestore.collection('users').doc(pendingUser.uid), {
-        'status': 'approved',
-        'customerId': custId,
-        'morningQuota': morning,
-        'eveningQuota': evening,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      await batch.commit();
-    } catch (_) {}
   }
 
   /// Reject Self-Registered Customer
   Future<void> rejectCustomer(String uid) async {
+    await _ensureFirebaseAuth();
+
+    await _firestore.collection('users').doc(uid).update({
+      'status': 'rejected',
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+
     await _localDb.update('users', uid, {
       'status': 'rejected',
       'updatedAt': Timestamp.now(),
     });
-
-    try {
-      await _firestore.collection('users').doc(uid).update({
-        'status': 'rejected',
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    } catch (_) {}
   }
 
-  /// Stream pending approvals for dairy owner
+  /// Live Firestore Stream of pending approvals for dairy owner
   Stream<List<UserModel>> streamPendingApprovals(String ownerId) {
-    return _localDb.stream('users', where: (u) {
-      return (u['dairyId'] == ownerId || u['ownerId'] == ownerId) && u['status'] == 'pending';
-    }).map((list) {
-      return list.map((m) => UserModel.fromMap(m, (m['uid'] ?? m['id'] ?? '').toString())).toList();
+    if (_auth.currentUser == null) {
+      _auth.signInAnonymously().ignore();
+    }
+
+    return _firestore
+        .collection('users')
+        .where('dairyId', isEqualTo: ownerId)
+        .where('status', isEqualTo: 'pending')
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs.map((doc) {
+        final data = doc.data();
+        _localDb.set('users', doc.id, data);
+        return UserModel.fromMap(data, doc.id);
+      }).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
     });
   }
 
-  /// Restore saved session on app launch
+  /// Restore saved session on app launch (always verifies against Cloud Firestore)
   Future<UserModel?> restoreSession() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final uid = prefs.getString(_prefUserKey);
       if (uid == null) return null;
 
-      final localData = _localDb.get('users', uid);
-      if (localData != null) {
-        final user = UserModel.fromMap(localData, uid);
-        if (user.isCustomer && !user.isApproved) {
-          await prefs.remove(_prefUserKey);
-          return null;
-        }
-        return user;
-      }
-
-      // Try cloud fallback
       await _ensureFirebaseAuth();
-      final doc = await _firestore.collection('users').doc(uid).get();
+      final doc = await _firestore
+          .collection('users')
+          .doc(uid)
+          .get(const GetOptions(source: Source.server));
       if (!doc.exists || doc.data() == null) {
         await prefs.remove(_prefUserKey);
         return null;
       }
 
       final user = UserModel.fromMap(doc.data()!, doc.id);
-      await _localDb.set('users', user.uid, user.toMap());
+      if (user.isCustomer && !user.isApproved) {
+        await prefs.remove(_prefUserKey);
+        return null;
+      }
+
+      await _localDb.set('users', user.uid, doc.data()!);
+
+      if (user.isOwner) {
+        try {
+          final dSnap = await _firestore
+              .collection('dairy_profiles')
+              .doc(user.uid)
+              .get(const GetOptions(source: Source.server));
+          if (dSnap.exists && dSnap.data() != null) {
+            await _localDb.set('dairy_profiles', user.uid, dSnap.data()!);
+          }
+        } catch (_) {}
+      } else if (user.isCustomer && user.customerId != null && user.customerId!.isNotEmpty) {
+        try {
+          final cSnap = await _firestore
+              .collection('customers')
+              .doc(user.customerId!)
+              .get(const GetOptions(source: Source.server));
+          if (cSnap.exists && cSnap.data() != null) {
+            await _localDb.set('customers', user.customerId!, cSnap.data()!);
+          }
+          if (user.dairyId != null && user.dairyId!.isNotEmpty) {
+            final dSnap = await _firestore
+                .collection('dairy_profiles')
+                .doc(user.dairyId!)
+                .get(const GetOptions(source: Source.server));
+            if (dSnap.exists && dSnap.data() != null) {
+              await _localDb.set('dairy_profiles', user.dairyId!, dSnap.data()!);
+            }
+          }
+        } catch (_) {}
+      }
+
       return user;
     } catch (_) {
       return null;
     }
   }
 
-  /// Get current user profile by UID
+  /// Get current user profile by UID directly from Cloud Firestore
   Future<UserModel?> getUserProfile(String uid) async {
-    final localData = _localDb.get('users', uid);
-    if (localData != null) {
-      return UserModel.fromMap(localData, uid);
-    }
-    try {
-      final doc = await _firestore.collection('users').doc(uid).get();
-      if (!doc.exists || doc.data() == null) return null;
-      return UserModel.fromMap(doc.data()!, doc.id);
-    } catch (_) {
-      return null;
-    }
+    await _ensureFirebaseAuth();
+    final doc = await _firestore
+        .collection('users')
+        .doc(uid)
+        .get(const GetOptions(source: Source.server));
+    if (!doc.exists || doc.data() == null) return null;
+    await _localDb.set('users', doc.id, doc.data()!);
+    return UserModel.fromMap(doc.data()!, doc.id);
   }
 
-  /// Get list of available dairy profiles
+  /// Get live list of ALL registered dairy profiles from Cloud Firestore
   Future<List<Map<String, dynamic>>> getAvailableDairies() async {
-    final list = _localDb.getAll('dairy_profiles');
-    if (list.isNotEmpty) return list;
+    await _ensureFirebaseAuth();
 
-    try {
-      final snap = await _firestore.collection('dairy_profiles').get();
-      final cloudList = snap.docs.map((d) => d.data()).toList();
-      for (final item in cloudList) {
-        if (item['id'] != null) {
-          await _localDb.set('dairy_profiles', item['id'].toString(), item);
-        }
+    final snap = await _firestore
+        .collection('dairy_profiles')
+        .get(const GetOptions(source: Source.server));
+
+    // Clear stale local dairy cache before writing fresh server list
+    final oldLocal = _localDb.getAll('dairy_profiles');
+    for (final old in oldLocal) {
+      final oldId = (old['id'] ?? old['ownerId'] ?? '').toString();
+      if (oldId.isNotEmpty) {
+        await _localDb.delete('dairy_profiles', oldId);
       }
-      return cloudList;
-    } catch (_) {
-      return list;
     }
+
+    final Map<String, Map<String, dynamic>> uniqueByOwner = {};
+    for (final doc in snap.docs) {
+      final data = Map<String, dynamic>.from(doc.data());
+      final ownerId = (data['ownerId'] ?? doc.id).toString().trim();
+      final dairyName = (data['dairyName'] ?? '').toString().trim();
+      if (ownerId.isEmpty || dairyName.isEmpty) continue;
+
+      data['id'] = ownerId;
+      data['ownerId'] = ownerId;
+      uniqueByOwner[ownerId] = data;
+      await _localDb.set('dairy_profiles', ownerId, data);
+    }
+
+    final cloudList = uniqueByOwner.values.toList();
+    cloudList.sort((a, b) => (a['dairyName'] ?? '')
+        .toString()
+        .toLowerCase()
+        .compareTo((b['dairyName'] ?? '').toString().toLowerCase()));
+    return cloudList;
   }
 
   /// Sign Out
@@ -466,37 +699,30 @@ class AuthService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefUserKey);
+      await _localDb.clearAllData();
       await _auth.signOut();
     } catch (_) {}
   }
 
-  /// Delete Account permanently
+  /// Delete Account permanently (Cloud Firestore first, then local cleanup)
   Future<void> deleteAccount(UserModel user) async {
-    try {
-      // 1. Delete from Firestore
-      await _firestore.collection('users').doc(user.uid).delete();
-      if (user.isOwner) {
-        await _firestore.collection('dairy_profiles').doc(user.uid).delete();
-      }
-      if (user.isCustomer && user.customerId != null) {
-        await _firestore.collection('customers').doc(user.customerId!).delete();
-      }
+    await _ensureFirebaseAuth();
 
-      // 2. Delete from Local Database
-      await _localDb.delete('users', user.uid);
-      if (user.isOwner) {
-        await _localDb.delete('dairy_profiles', user.uid);
-      }
-      if (user.isCustomer && user.customerId != null) {
-        await _localDb.delete('customers', user.customerId!);
-      }
-
-      // 3. Clear auth session
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_prefUserKey);
-      await _auth.signOut();
-    } catch (e) {
-      debugPrint('Delete account error: $e');
+    // 1. Delete from Firestore
+    await _firestore.collection('users').doc(user.uid).delete();
+    if (user.isOwner) {
+      await _firestore.collection('dairy_profiles').doc(user.uid).delete();
     }
+    if (user.isCustomer && user.customerId != null && user.customerId!.isNotEmpty) {
+      await _firestore.collection('customers').doc(user.customerId!).delete();
+    }
+
+    // 2. Delete from Local Database
+    await _localDb.clearAllData();
+
+    // 3. Clear auth session
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefUserKey);
+    await _auth.signOut();
   }
 }

@@ -9,6 +9,7 @@ import '../../../core/utils/validators.dart';
 import '../../../core/widgets/custom_button.dart';
 import '../../../core/widgets/custom_text_field.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 import '../../auth/providers/auth_provider.dart';
 
 class UpiSettingsScreen extends StatefulWidget {
@@ -34,26 +35,32 @@ class _UpiSettingsScreenState extends State<UpiSettingsScreen> {
     final user = context.read<AuthProvider>().currentUser;
     if (user == null) return;
 
+    try {
+      await NetworkService.ensureCloudAuth();
+      final doc = await FirebaseFirestore.instance
+          .collection('dairy_profiles')
+          .doc(user.uid)
+          .get(const GetOptions(source: Source.server));
+      if (doc.exists && doc.data() != null) {
+        final data = doc.data()!;
+        await LocalDatabaseService().set('dairy_profiles', user.uid, data);
+        if (mounted) {
+          setState(() {
+            _upiIdController.text = data['ownerUpiId'] ?? '';
+            _holderNameController.text = data['accountHolderName'] ?? data['ownerName'] ?? '';
+          });
+        }
+        return;
+      }
+    } catch (_) {}
+
     final localData = LocalDatabaseService().get('dairy_profiles', user.uid);
-    if (localData != null) {
+    if (localData != null && mounted) {
       setState(() {
         _upiIdController.text = localData['ownerUpiId'] ?? '';
         _holderNameController.text = localData['accountHolderName'] ?? localData['ownerName'] ?? '';
       });
-      return;
     }
-
-    try {
-      final doc = await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).get();
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
-        await LocalDatabaseService().set('dairy_profiles', user.uid, data);
-        setState(() {
-          _upiIdController.text = data['ownerUpiId'] ?? '';
-          _holderNameController.text = data['accountHolderName'] ?? data['ownerName'] ?? '';
-        });
-      }
-    } catch (_) {}
   }
 
   @override
@@ -77,27 +84,33 @@ class _UpiSettingsScreenState extends State<UpiSettingsScreen> {
       'updatedAt': Timestamp.now(),
     };
 
-    // 1. Save locally
-    await LocalDatabaseService().update('dairy_profiles', user.uid, upiUpdate);
-
-    // 2. Safe cloud sync
     try {
+      await NetworkService.ensureCloudAuth();
       await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).set(
         {
+          'id': user.uid,
+          'ownerId': user.uid,
           'ownerUpiId': _upiIdController.text.trim(),
           'accountHolderName': _holderNameController.text.trim(),
           'updatedAt': FieldValue.serverTimestamp(),
         },
         SetOptions(merge: true),
       );
-    } catch (_) {}
+      await LocalDatabaseService().update('dairy_profiles', user.uid, upiUpdate);
 
-    setState(() => _isLoading = false);
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('UPI settings updated successfully!'), backgroundColor: AppColors.success),
-      );
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('UPI सेटिंग्ज यशस्वीरीत्या सेव्ह झाल्या!'), backgroundColor: AppColors.success),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सेव्ह करताना त्रुटी: $e'), backgroundColor: AppColors.error),
+        );
+      }
     }
   }
 

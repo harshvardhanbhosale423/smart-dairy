@@ -10,6 +10,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/metric_card.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../customers/models/customer_model.dart';
 import '../../billing/models/monthly_bill_model.dart';
@@ -196,75 +197,59 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   Future<void> _loadCustomerData() async {
     final user = context.read<AuthProvider>().currentUser;
     if (user == null || user.customerId == null) {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
       return;
     }
 
     final localDb = LocalDatabaseService();
-
-    // 1. Fetch Customer Record locally first (offline-first)
-    final custMap = localDb.get('customers', user.customerId!);
-    if (custMap != null) {
-      _customer = CustomerModel.fromMap(custMap, user.customerId!);
-      var dairyMap = localDb.get('dairy_profiles', _customer!.ownerId);
-      if (dairyMap == null && user.dairyId != null && user.dairyId!.isNotEmpty) {
-        dairyMap = localDb.get('dairy_profiles', user.dairyId!);
-      }
-      if (dairyMap == null) {
-        final allProfiles = localDb.getAll('dairy_profiles');
-        if (allProfiles.isNotEmpty) dairyMap = allProfiles.first;
-      }
-      if (dairyMap != null) {
-        _ownerUpiId = (dairyMap['ownerUpiId'] ?? '').toString();
-        _dairyName = (dairyMap['dairyName'] ?? 'Smart Dairy').toString();
-        _ownerName = (dairyMap['ownerName'] ?? dairyMap['name'] ?? '').toString();
-        _ownerPhone = (dairyMap['ownerPhone'] ?? '').toString();
-      }
-
-      final allCustBills = localDb.query('monthly_bills', where: (b) => b['customerId'] == _customer!.id);
-      if (allCustBills.isNotEmpty) {
-        final parsed = allCustBills
-            .map((b) => MonthlyBillModel.fromMap(b, (b['id'] ?? '').toString()))
-            .toList();
-        parsed.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
-        // Prioritize any partially paid or unpaid bill, else pick latest
-        _latestBill = parsed.firstWhere(
-          (b) => b.isPartial || b.isUnpaid,
-          orElse: () => parsed.first,
-        );
-      }
-
-      final entries = localDb.query('milk_entries', where: (e) => e['customerId'] == _customer!.id);
-      if (entries.isNotEmpty) {
-        final sorted = entries.map((d) => MilkEntryModel.fromMap(d, (d['id'] ?? '').toString())).toList();
-        sorted.sort((a, b) => b.date.compareTo(a.date));
-        _lastMilkEntry = sorted.first;
-      }
-    }
-
     final db = FirebaseFirestore.instance;
 
     try {
-      // 2. Fetch Customer Record from cloud in background
-      final custDoc = await db.collection('customers').doc(user.customerId!).get();
+      await NetworkService.ensureCloudAuth();
+
+      // 1. Fetch Customer Record directly from Cloud Firestore
+      final custDoc = await db
+          .collection('customers')
+          .doc(user.customerId!)
+          .get(const GetOptions(source: Source.server));
+
       if (custDoc.exists && custDoc.data() != null) {
-        _customer = CustomerModel.fromMap(custDoc.data()!, custDoc.id);
+        final custData = custDoc.data()!;
+        await localDb.set('customers', custDoc.id, custData);
+        _customer = CustomerModel.fromMap(custData, custDoc.id);
 
         // 2. Fetch Dairy Profile info
-        final dairyDoc = await db.collection('dairy_profiles').doc(_customer!.ownerId).get();
-        if (dairyDoc.exists && dairyDoc.data() != null) {
-          final d = dairyDoc.data()!;
-          _ownerUpiId = d['ownerUpiId'] ?? '';
-          _dairyName = d['dairyName'] ?? 'Smart Dairy';
-          _ownerName = d['ownerName'] ?? d['name'] ?? '';
-          _ownerPhone = d['ownerPhone'] ?? '';
+        final dairyOwnerId = _customer!.ownerId.isNotEmpty
+            ? _customer!.ownerId
+            : (user.dairyId ?? '');
+        if (dairyOwnerId.isNotEmpty) {
+          final dairyDoc = await db
+              .collection('dairy_profiles')
+              .doc(dairyOwnerId)
+              .get(const GetOptions(source: Source.server));
+          if (dairyDoc.exists && dairyDoc.data() != null) {
+            final d = dairyDoc.data()!;
+            await localDb.set('dairy_profiles', dairyOwnerId, d);
+            _ownerUpiId = (d['ownerUpiId'] ?? '').toString();
+            _dairyName = (d['dairyName'] ?? 'Smart Dairy').toString();
+            _ownerName = (d['ownerName'] ?? d['name'] ?? '').toString();
+            _ownerPhone = (d['ownerPhone'] ?? '').toString();
+          }
         }
 
-        // 3. Fetch Latest / Active Bill from Cloud
+        // 3. Fetch Bills from Cloud (sync & purge deleted)
         final billSnap = await db
             .collection('monthly_bills')
             .where('customerId', isEqualTo: _customer!.id)
-            .get();
+            .get(const GetOptions(source: Source.server));
+
+        final serverBillIds = billSnap.docs.map((d) => d.id).toSet();
+        for (final l in localDb.query('monthly_bills', where: (b) => b['customerId'] == _customer!.id)) {
+          final lId = (l['id'] ?? '').toString();
+          if (lId.isNotEmpty && !serverBillIds.contains(lId)) {
+            await localDb.delete('monthly_bills', lId);
+          }
+        }
 
         if (billSnap.docs.isNotEmpty) {
           final cloudBills = billSnap.docs
@@ -275,27 +260,40 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             (b) => b.isPartial || b.isUnpaid,
             orElse: () => cloudBills.first,
           );
-          for (final b in cloudBills) {
-            await localDb.set('monthly_bills', b.id, b.toMap());
+          for (final b in billSnap.docs) {
+            await localDb.set('monthly_bills', b.id, b.data());
           }
+        } else {
+          _latestBill = null;
         }
 
-        // 4. Fetch Last Milk Entry
+        // 4. Fetch Milk Entries from Cloud (without composite index requirement)
         final entrySnap = await db
             .collection('milk_entries')
             .where('customerId', isEqualTo: _customer!.id)
-            .orderBy('date', descending: true)
-            .limit(1)
-            .get();
+            .get(const GetOptions(source: Source.server));
 
-        if (entrySnap.docs.isNotEmpty) {
-          _lastMilkEntry = MilkEntryModel.fromMap(entrySnap.docs.first.data(), entrySnap.docs.first.id);
+        final cloudEntries = entrySnap.docs.map((d) {
+          localDb.set('milk_entries', d.id, d.data());
+          return MilkEntryModel.fromMap(d.data(), d.id);
+        }).toList();
+        cloudEntries.sort((a, b) => b.date.compareTo(a.date));
+        _lastMilkEntry = cloudEntries.isNotEmpty ? cloudEntries.first : null;
+
+        // 5. Fetch Payments from Cloud for accurate statement & notifications
+        final paySnap = await db
+            .collection('payments')
+            .where('customerId', isEqualTo: _customer!.id)
+            .get(const GetOptions(source: Source.server));
+        for (final p in paySnap.docs) {
+          await localDb.set('payments', p.id, p.data());
         }
 
-        // Setup real-time listeners for instant partial payment & balance updates
+        // 6. Setup live real-time Firestore listeners
         _custSub?.cancel();
         _custSub = db.collection('customers').doc(user.customerId!).snapshots().listen((snap) {
           if (snap.exists && snap.data() != null && mounted) {
+            localDb.set('customers', snap.id, snap.data()!);
             setState(() {
               _customer = CustomerModel.fromMap(snap.data()!, snap.id);
             });
@@ -303,8 +301,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         });
 
         _billsSub?.cancel();
-        _billsSub = db.collection('monthly_bills').where('customerId', isEqualTo: user.customerId!).snapshots().listen((snap) {
-          if (snap.docs.isNotEmpty && mounted) {
+        _billsSub = db
+            .collection('monthly_bills')
+            .where('customerId', isEqualTo: user.customerId!)
+            .snapshots()
+            .listen((snap) {
+          if (mounted) {
+            if (snap.docs.isEmpty) {
+              setState(() => _latestBill = null);
+              return;
+            }
             final cloudBills = snap.docs.map((d) => MonthlyBillModel.fromMap(d.data(), d.id)).toList();
             cloudBills.sort((a, b) => b.yearMonth.compareTo(a.yearMonth));
             setState(() {
@@ -316,7 +322,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           }
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.error),
+        );
+      }
+    }
 
     if (mounted) setState(() => _isLoading = false);
   }

@@ -79,18 +79,29 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     );
 
     if (confirm == true && mounted) {
-      await context.read<CustomerProvider>().deleteCustomer(customer);
-      final user = context.read<AuthProvider>().currentUser;
-      if (user != null && mounted) {
-        context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${customer.name} ग्राहक व त्यांच्या सर्व नोंदी यशस्वीरित्या हटवल्या! 🗑️'),
-            backgroundColor: AppColors.success,
-          ),
-        );
+      try {
+        await context.read<CustomerProvider>().deleteCustomer(customer);
+        final user = context.read<AuthProvider>().currentUser;
+        if (user != null && mounted) {
+          context.read<DashboardProvider>().loadDashboardMetrics(user.uid);
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${customer.name} ग्राहक व त्यांच्या सर्व नोंदी यशस्वीरित्या हटवल्या! 🗑️'),
+              backgroundColor: AppColors.success,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('ग्राहक हटवताना त्रुटी: $e'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
       }
     }
   }
@@ -99,103 +110,116 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     final rateController = TextEditingController(text: '60');
     final morningController = TextEditingController(text: (user.morningQuota ?? 1.0).toString());
     final eveningController = TextEditingController(text: (user.eveningQuota ?? 1.0).toString());
+    bool isApproving = false;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: const [
-            Icon(Icons.check_circle_outline_rounded, color: AppColors.darkGreen),
-            SizedBox(width: 8),
-            Text('ग्राहक मंजूर करा (Approve)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('ग्राहक: ${user.name ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
-              Text('मोबाईल: ${user.phone}', style: const TextStyle(color: AppColors.secondaryText, fontSize: 13)),
-              const SizedBox(height: 14),
-              TextField(
-                controller: rateController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'दूध दर प्रति लिटर (₹/Litre)',
-                  hintText: '60',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: morningController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'सकाळ (L)',
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: eveningController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'संध्याकाळ (L)',
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: const [
+              Icon(Icons.check_circle_outline_rounded, color: AppColors.darkGreen),
+              SizedBox(width: 8),
+              Text('ग्राहक मंजूर करा (Approve)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('रद्द करा'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final rate = double.tryParse(rateController.text.trim()) ?? 60.0;
-              final morning = double.tryParse(morningController.text.trim()) ?? 1.0;
-              final evening = double.tryParse(eveningController.text.trim()) ?? 1.0;
-
-              final auth = context.read<AuthProvider>();
-              final success = await auth.approveCustomer(
-                pendingUser: user,
-                milkRate: rate,
-                morningQuota: morning,
-                eveningQuota: evening,
-              );
-
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(success ? 'ग्राहक यशस्वीपणे मंजूर झाला!' : 'मंजुरी अयशस्वी'),
-                    backgroundColor: success ? AppColors.success : AppColors.error,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('ग्राहक: ${user.name ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text('मोबाईल: ${user.phone}', style: const TextStyle(color: AppColors.secondaryText, fontSize: 13)),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: rateController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'दूध दर प्रति लिटर (₹/Litre)',
+                    hintText: '60',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
-                );
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.darkGreen,
-              foregroundColor: AppColors.pureWhite,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: morningController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'सकाळ (L)',
+                          border: OutlineInputBorder(),
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: eveningController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'संध्याकाळ (L)',
+                          border: OutlineInputBorder(),
+                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            child: const Text('मंजूर करा'),
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: isApproving ? null : () => Navigator.pop(ctx),
+              child: const Text('रद्द करा'),
+            ),
+            ElevatedButton(
+              onPressed: isApproving
+                  ? null
+                  : () async {
+                      setDialogState(() => isApproving = true);
+                      final rate = double.tryParse(rateController.text.trim()) ?? 60.0;
+                      final morning = double.tryParse(morningController.text.trim()) ?? 1.0;
+                      final evening = double.tryParse(eveningController.text.trim()) ?? 1.0;
+
+                      final auth = context.read<AuthProvider>();
+                      final success = await auth.approveCustomer(
+                        pendingUser: user,
+                        milkRate: rate,
+                        morningQuota: morning,
+                        eveningQuota: evening,
+                      );
+
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(success ? 'ग्राहक यशस्वीपणे मंजूर झाला!' : (auth.errorMessage ?? 'मंजुरी अयशस्वी')),
+                            backgroundColor: success ? AppColors.success : AppColors.error,
+                          ),
+                        );
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.darkGreen,
+                foregroundColor: AppColors.pureWhite,
+              ),
+              child: isApproving
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('मंजूर करा'),
+            ),
+          ],
+        ),
       ),
     );
   }

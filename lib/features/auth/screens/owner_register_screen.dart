@@ -27,6 +27,7 @@ class _OwnerRegisterScreenState extends State<OwnerRegisterScreen> {
   final _rateController = TextEditingController(text: '60');
   final _addressController = TextEditingController();
   bool _obscurePassword = true;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -43,7 +44,10 @@ class _OwnerRegisterScreenState extends State<OwnerRegisterScreen> {
   }
 
   void _onRegister() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isSubmitting = true);
 
     final auth = context.read<AuthProvider>();
     final success = await auth.registerOwner(
@@ -57,6 +61,8 @@ class _OwnerRegisterScreenState extends State<OwnerRegisterScreen> {
       cowCount: int.tryParse(_cowCountController.text.trim()) ?? 5,
       defaultMilkRate: double.tryParse(_rateController.text.trim()) ?? 60.0,
     );
+
+    if (mounted) setState(() => _isSubmitting = false);
 
     if (success && mounted) {
       Navigator.pushAndRemoveUntil(
@@ -234,7 +240,7 @@ class _OwnerRegisterScreenState extends State<OwnerRegisterScreen> {
                 CustomButton(
                   text: 'डेअरी खाते सुरू करा (Register)',
                   icon: Icons.check_circle_rounded,
-                  isLoading: auth.status == AuthStatus.authenticating,
+                  isLoading: _isSubmitting || auth.status == AuthStatus.authenticating,
                   onPressed: _onRegister,
                 ),
                 const SizedBox(height: 20),

@@ -64,15 +64,15 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          tag_name: v1.1.0
-          name: "Smart Dairy v1.1.0 - Full Calculation Engine Fix, Live Reactive Dashboard & Universal Refresh"
+          tag_name: v1.2.0
+          name: "Smart Dairy v1.2.0 - Online-Only Cloud Sync, Duplicate Fix, Login Fix & Dairy Listing Fix"
           body: |
-            Smart Dairy Android APK v1.1.0 release:
-            1. Fixed all calculation glitches with automatic mathematical balance recalibration (Opening + Delivered - Paid)
-            2. Fully reactive live Dashboard: real-time updates when entries, customers, bills, or payments are created/deleted
-            3. Cascade customer deletion: safely cleans up all orphan entries, bills, payments, and ledgers
-            4. Universal pull-to-refresh & AppBar refresh with complete Cloud Firestore synchronization
-            5. Retained all existing features with zero regression
+            Smart Dairy Android APK v1.2.0 release:
+            1. Prevented duplicate customer creation with server phone/username checks and double-tap protection
+            2. Enforced Online-Only Cloud Firestore synchronization with OnlineGate and live multi-device streams
+            3. Fixed Owner-created Customer ID/Password login & Username or 10-digit Mobile login for Owners & Customers
+            4. Fixed Registered Dairies dropdown fetching directly from Cloud Firestore with Refresh option
+            5. Fixed dropdown assertions, composite-index-free queries, and full code audit improvements
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -36,24 +36,31 @@ class UserModel {
   bool get isApproved => status == 'approved';
   bool get isPending => status == 'pending';
 
+  static DateTime _parseDate(dynamic val) {
+    if (val is DateTime) return val;
+    if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+    try {
+      if (val != null) return (val as dynamic).toDate() as DateTime;
+    } catch (_) {}
+    return DateTime.now();
+  }
+
   factory UserModel.fromMap(Map<String, dynamic> map, String id) {
     return UserModel(
       uid: id,
-      phone: map['phone'] ?? '',
+      phone: (map['phone'] ?? '').toString(),
       username: (map['username'] ?? map['phone'] ?? '').toString().trim().toLowerCase(),
-      password: map['password'] ?? '',
-      role: map['role'] ?? 'customer',
-      status: map['status'] ?? 'approved',
-      name: map['name'],
-      dairyId: map['dairyId'],
-      customerId: map['customerId'],
-      fcmToken: map['fcmToken'],
+      password: (map['password'] ?? '').toString(),
+      role: (map['role'] ?? 'customer').toString(),
+      status: (map['status'] ?? 'approved').toString(),
+      name: map['name']?.toString(),
+      dairyId: map['dairyId']?.toString(),
+      customerId: map['customerId']?.toString(),
+      fcmToken: map['fcmToken']?.toString(),
       morningQuota: map['morningQuota'] != null ? (map['morningQuota'] as num).toDouble() : null,
       eveningQuota: map['eveningQuota'] != null ? (map['eveningQuota'] as num).toDouble() : null,
-      address: map['address'],
-      createdAt: map['createdAt'] != null
-          ? (map['createdAt'] as dynamic).toDate()
-          : DateTime.now(),
+      address: map['address']?.toString(),
+      createdAt: _parseDate(map['createdAt']),
     );
   }
 
