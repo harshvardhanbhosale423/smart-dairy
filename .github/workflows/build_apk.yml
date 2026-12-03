@@ -32,6 +32,16 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Get Dependencies
         run: flutter pub get
 
@@ -40,6 +50,12 @@ jobs:
           set +e
           flutter build apk --release --no-tree-shake-icons --verbose > build.log 2>&1
           STATUS=$?
+          if [ $STATUS -ne 0 ] && grep -q "429 Too Many Requests" build.log; then
+            echo "::warning::Maven 429 rate limit hit, retrying after 15s..."
+            sleep 15
+            flutter build apk --release --no-tree-shake-icons --verbose > build.log 2>&1
+            STATUS=$?
+          fi
           if [ $STATUS -ne 0 ]; then
             echo "::error::--- BUILD FAILURE LOG START ---"
             grep -E "FAILURE|Error:|exception|Execution failed" build.log -B 2 -A 5 | tail -n 40 | while IFS= read -r line; do
