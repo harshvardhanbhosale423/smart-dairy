@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "102938475610",
-    "project_id": "smart-dairy-app",
-    "storage_bucket": "smart-dairy-app.appspot.com"
+    "project_number": "120280436812",
+    "project_id": "smart-dairy-app-ef7b0",
+    "storage_bucket": "smart-dairy-app-ef7b0.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:102938475610:android:1234567890abcdef",
+        "mobilesdk_app_id": "1:120280436812:android:abd25630a957a9d731e4e9",
         "android_client_info": {
           "package_name": "com.smartdairy.app"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyA_DEMO_KEY_SMART_DAIRY_FOR_FIREBASE_AUTH"
+          "current_key": "AIzaSyA_CPsS1xzaGPmYMRDvFmlDy1nVLwIxeWY"
         }
       ],
       "services": {
@@ -27,4 +27,3 @@
   ],
   "configuration_version": "1"
 }
-

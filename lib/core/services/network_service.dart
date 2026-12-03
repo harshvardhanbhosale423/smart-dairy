@@ -34,7 +34,14 @@ class NetworkService {
     await requireInternet();
     final auth = FirebaseAuth.instance;
     if (auth.currentUser == null) {
-      await auth.signInAnonymously().timeout(const Duration(seconds: 10));
+      try {
+        await auth.signInAnonymously().timeout(const Duration(seconds: 10));
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'operation-not-allowed' || e.code == 'admin-restricted-operation') {
+          throw 'Firebase Console मध्ये Authentication -> Sign-in method -> Anonymous चालू (Enable) करा!';
+        }
+        rethrow;
+      }
     }
   }
 
