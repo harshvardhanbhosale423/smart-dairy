@@ -7,7 +7,7 @@ import '../../../core/services/network_service.dart';
 import '../../../core/utils/security_helper.dart';
 
 class CustomerRepository {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => NetworkService.db;
   final LocalDatabaseService _localDb = LocalDatabaseService();
 
   /// Live Cloud Firestore stream of all customers for an owner

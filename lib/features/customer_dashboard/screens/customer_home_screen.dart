@@ -202,7 +202,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
 
     final localDb = LocalDatabaseService();
-    final db = FirebaseFirestore.instance;
+    final db = NetworkService.db;
 
     try {
       await NetworkService.ensureCloudAuth();

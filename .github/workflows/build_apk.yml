@@ -80,14 +80,13 @@ jobs:
         if: success() && github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          tag_name: v1.2.1
-          name: "Smart Dairy v1.2.1 - Live Firebase Cloud Server Connected & All Fixes"
+          tag_name: v1.2.2
+          name: "Smart Dairy v1.2.2 - Connect Enterprise 'default' Database & Deploy Firestore Rules"
           body: |
-            Smart Dairy Android APK v1.2.1 release:
-            1. Connected live Firebase project (smart-dairy-app-ef7b0) replacing demo API keys
-            2. Online-only Cloud Firestore live sync across all owner and customer devices
-            3. Duplicate customer guard, owner-created customer ID/password login & registered dairies fix
-            4. Helpful error prompt if Firebase Anonymous Auth needs enabling
+            Smart Dairy Android APK v1.2.2 release:
+            1. Connected Firestore instance explicitly to databaseId 'default' (Enterprise Native mode)
+            2. Deployed production Firestore security rules to smart-dairy-app-ef7b0
+            3. Online-only Cloud Firestore sync, duplicate customer guard, login fix & registered dairies fix
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

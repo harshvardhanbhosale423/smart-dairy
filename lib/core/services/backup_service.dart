@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_database_service.dart';
+import 'network_service.dart';
 
 class BackupStats {
   final int customersCount;
@@ -25,7 +26,7 @@ class BackupStats {
 
 class BackupService {
   static final LocalDatabaseService _localDb = LocalDatabaseService();
-  static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  static FirebaseFirestore get _firestore => NetworkService.db;
   static const String _prefLastBackupKey = 'smart_dairy_last_backup_timestamp';
 
   /// Get record counts and last backup time

@@ -6,7 +6,7 @@ import '../../../core/services/local_database_service.dart';
 import '../../../core/services/network_service.dart';
 
 class LedgerRepository {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => NetworkService.db;
   final LocalDatabaseService _localDb = LocalDatabaseService();
 
   /// Live Cloud Stream of ledger transactions for a customer

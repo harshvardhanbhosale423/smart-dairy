@@ -1,7 +1,15 @@
 import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 class NetworkService {
+  /// Connected Firestore database instance ('default' Enterprise Native database)
+  static FirebaseFirestore get db => FirebaseFirestore.instanceFor(
+        app: Firebase.app(),
+        databaseId: 'default',
+      );
+
   /// Check active internet connection by resolving DNS
   static Future<bool> hasInternet() async {
     try {

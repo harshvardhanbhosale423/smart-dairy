@@ -11,7 +11,7 @@ import '../../../core/services/network_service.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => NetworkService.db;
   final LocalDatabaseService _localDb = LocalDatabaseService();
 
   static const String _prefUserKey = 'logged_in_uid';

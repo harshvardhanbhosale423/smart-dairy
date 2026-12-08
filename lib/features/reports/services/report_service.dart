@@ -5,9 +5,10 @@ import '../../payments/models/payment_model.dart';
 import '../../expenses/models/expense_model.dart';
 import '../../customers/models/customer_model.dart';
 import '../../../core/services/local_database_service.dart';
+import '../../../core/services/network_service.dart';
 
 class ReportService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => NetworkService.db;
   final LocalDatabaseService _localDb = LocalDatabaseService();
 
   DateTime? _parseDate(dynamic val) {

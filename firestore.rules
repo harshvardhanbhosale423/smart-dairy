@@ -1,0 +1,605 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Smart Dairy (Enterprise Edition, default DB)
+// ===============================================================
+//
+// Auth Architecture:
+//   - The Flutter client uses Firebase Anonymous Auth (request.auth != null)
+//     as its transport/session authentication layer, while managing Owner
+//     and Customer accounts inside the `users` collection via username/phone
+//     and SHA-256 password verification.
+//   - Consequently, `request.auth.uid` is an ephemeral anonymous Firebase UID
+//     and does NOT equal `users.uid`, `ownerId`, or `customerId`.
+//   - All collections deny unauthenticated access (`request.auth == null`)
+//     and enforce strict schema, type, size, range, enum, immutability,
+//     and state-transition validation on every create and update.
+//
+// Collection: users/{userId}
+//   - uid: string (required, immutable, 1..128)
+//   - phone: string (required, 0..20)
+//   - username: string (required, 1..100)
+//   - password: string (required, 1..256)
+//   - role: string (required, immutable, 'owner' | 'customer')
+//   - status: string (required, 'approved' | 'pending' | 'rejected')
+//   - name: string|null (optional, 0..120)
+//   - dairyId: string|null (optional, 0..128)
+//   - customerId: string|null (optional, 0..128)
+//   - fcmToken: string|null (optional, 0..512)
+//   - morningQuota: number|null (optional, 0..10000)
+//   - eveningQuota: number|null (optional, 0..10000)
+//   - address: string|null (optional, 0..500)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp|null (optional)
+//
+// Collection: dairy_profiles/{profileId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - dairyName: string|null (optional, 0..150)
+//   - ownerName: string|null (optional, 0..120)
+//   - ownerPhone: string|null (optional, 0..20)
+//   - ownerUpiId: string|null (optional, 0..100)
+//   - accountHolderName: string|null (optional, 0..120)
+//   - cowCount: number|null (optional, 0..100000)
+//   - defaultMilkRate: number|null (optional, 0..10000)
+//   - address: string|null (optional, 0..500)
+//   - createdAt: timestamp|null (optional, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: customers/{customerId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - userId: string|null (optional, 0..128)
+//   - name: string (required, 1..120)
+//   - phone: string (required, 0..20)
+//   - username: string|null (optional, 0..100)
+//   - password: string|null (optional, 0..256)
+//   - address: string|null (optional, 0..500)
+//   - morningQuota: number|null (optional, 0..10000)
+//   - eveningQuota: number|null (optional, 0..10000)
+//   - milkRate: number|null (optional, 0..100000)
+//   - joiningDate: timestamp|null (optional)
+//   - status: string (required, 'active' | 'paused' | 'inactive')
+//   - currentBalance: number|null (optional, -10000000..10000000)
+//   - openingBalance: number|null (optional, -10000000..10000000)
+//   - lastPaymentDate: timestamp|null (optional)
+//   - lastPaymentAmount: number|null (optional, 0..10000000)
+//   - notes: string|null (optional, 0..1000)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: milk_entries/{entryId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - customerId: string (required, immutable, 1..128)
+//   - customerName: string (required, 1..120)
+//   - customerPhone: string|null (optional, 0..20)
+//   - customerUserId: string|null (optional, 0..128)
+//   - date: timestamp (required)
+//   - morningQty: number (required, 0..10000)
+//   - eveningQty: number (required, 0..10000)
+//   - totalQty: number (required, 0..20000)
+//   - ratePerLitre: number (required, 0..100000)
+//   - totalAmount: number (required, 0..10000000)
+//   - isZeroMilk: bool|null (optional)
+//   - notes: string|null (optional, 0..1000)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: customer_ledgers/{ledgerId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - customerId: string (required, immutable, 1..128)
+//   - customerName: string (required, 1..120)
+//   - customerPhone: string|null (optional, 0..20)
+//   - customerUserId: string|null (optional, 0..128)
+//   - type: string (required, 'DEBIT' | 'CREDIT')
+//   - category: string (required, 'DAILY_MILK' | 'MONTHLY_BILL' | 'PAYMENT_RECEIVED' | 'ADJUSTMENT' | 'OPENING_BALANCE')
+//   - amount: number (required, 0..10000000)
+//   - balanceBefore: number (required, -10000000..10000000)
+//   - balanceAfter: number (required, -10000000..10000000)
+//   - paymentMethod: string|null (optional, 0..40)
+//   - transactionRef: string|null (optional, 0..150)
+//   - referenceId: string|null (optional, 0..128)
+//   - notes: string|null (optional, 0..1000)
+//   - transactionDate: timestamp (required, immutable)
+//
+// Collection: monthly_bills/{billId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - customerId: string (required, immutable, 1..128)
+//   - customerName: string (required, 1..120)
+//   - customerPhone: string|null (optional, 0..20)
+//   - customerUserId: string|null (optional, 0..128)
+//   - yearMonth: string (required, 1..100)
+//   - month: int (required, 0..12)
+//   - year: int (required, 2000..2100)
+//   - totalMilkLitres: number (required, 0..1000000)
+//   - appliedRate: number (required, 0..100000)
+//   - currentMonthMilkCharges: number (required, 0..10000000)
+//   - previousBalance: number (required, -10000000..10000000)
+//   - paidAmount: number (required, 0..10000000)
+//   - finalPayable: number (required, 0..10000000)
+//   - outstandingAmount: number|null (optional, 0..10000000)
+//   - lastPaymentId: string|null (optional, 0..128)
+//   - status: string (required, 'PAID' | 'UNPAID' | 'PARTIALLY PAID')
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: payments/{paymentId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - customerId: string (required, immutable, 1..128)
+//   - customerName: string (required, 1..120)
+//   - customerPhone: string|null (optional, 0..20)
+//   - customerUserId: string|null (optional, 0..128)
+//   - billId: string|null (optional, 0..128)
+//   - amount: number (required, > 0 && <= 10000000)
+//   - paymentMethod: string (required, 'UPI' | 'CASH' | 'BANK_TRANSFER' | 'BANK')
+//   - transactionRef: string|null (optional, 0..150)
+//   - status: string (required, 'PAID' | 'PENDING' | 'FAILED')
+//   - verifiedBy: string (required, 'OWNER_MANUAL' | 'OWNER_VERIFIED' | 'WEBHOOK_TRUSTED' | 'PENDING_VERIFICATION')
+//   - verificationSource: string|null (optional, 0..64)
+//   - verifiedAt: timestamp|null (optional)
+//   - notes: string|null (optional, 0..1000)
+//   - paymentDate: timestamp (required)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: expenses/{expenseId}
+//   - id: string|null (optional, 0..128)
+//   - ownerId: string (required, immutable, 1..128)
+//   - category: string (required, 1..64)
+//   - amount: number (required, 0..10000000)
+//   - description: string|null (optional, 0..1000)
+//   - paymentMethod: string (required, 'CASH' | 'UPI' | 'BANK' | 'BANK_TRANSFER')
+//   - expenseDate: timestamp (required)
+//   - createdAt: timestamp (required, immutable)
+//
+// Collection: audit_logs/{logId}  [Append-only / Immutable]
+//   - id: string (required, 1..128)
+//   - action: string (required, 1..64)
+//   - entityType: string|null (optional, 0..64)
+//   - entityId: string|null (optional, 0..128)
+//   - ownerId: string (required, 1..128)
+//   - customerId: string|null (optional, 0..128)
+//   - amount: number|null (optional, 0..10000000)
+//   - details: string (required, 1..1000)
+//   - timestamp: timestamp (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Verify user holds an active Firebase Auth session (including Anonymous Auth)
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Require all listed keys to exist in the resulting document
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Reject any extraneous/unknown keys outside the explicit schema
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate a required string within inclusive length bounds
+    function isValidString(data, field, minLen, maxLen) {
+      return data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    // Validate an optional or nullable string within max length
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate a required number within inclusive range
+    function isValidNumberRange(data, field, minVal, maxVal) {
+      return data[field] is number &&
+        data[field] >= minVal &&
+        data[field] <= maxVal;
+    }
+
+    // Validate an optional or nullable number within inclusive range
+    function isOptionalNullableNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // Validate an optional or nullable boolean
+    function isOptionalNullableBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    // Validate an optional or nullable timestamp
+    function isOptionalNullableTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    // Ensure a field cannot be altered on update once set on the existing document
+    function isImmutableIfPresent(field) {
+      return !(field in resource.data) ||
+        (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    // ===============================================================
+    // Domain Validators (Applied on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+          'uid', 'phone', 'username', 'password', 'role', 'status',
+          'name', 'dairyId', 'customerId', 'fcmToken',
+          'morningQuota', 'eveningQuota', 'address', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['uid', 'phone', 'username', 'password', 'role', 'status', 'createdAt']) &&
+        isValidString(data, 'uid', 1, 128) &&
+        isValidString(data, 'phone', 0, 20) &&
+        isValidString(data, 'username', 1, 100) &&
+        isValidString(data, 'password', 1, 256) &&
+        data.role in ['owner', 'customer'] &&
+        data.status in ['approved', 'pending', 'rejected'] &&
+        isOptionalNullableString(data, 'name', 120) &&
+        isOptionalNullableString(data, 'dairyId', 128) &&
+        isOptionalNullableString(data, 'customerId', 128) &&
+        isOptionalNullableString(data, 'fcmToken', 512) &&
+        isOptionalNullableNumber(data, 'morningQuota', 0, 10000) &&
+        isOptionalNullableNumber(data, 'eveningQuota', 0, 10000) &&
+        isOptionalNullableString(data, 'address', 500) &&
+        data.createdAt is timestamp &&
+        isOptionalNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidDairyProfile(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'dairyName', 'ownerName', 'ownerPhone',
+          'ownerUpiId', 'accountHolderName', 'cowCount',
+          'defaultMilkRate', 'address', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['ownerId', 'updatedAt']) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isOptionalNullableString(data, 'dairyName', 150) &&
+        isOptionalNullableString(data, 'ownerName', 120) &&
+        isOptionalNullableString(data, 'ownerPhone', 20) &&
+        isOptionalNullableString(data, 'ownerUpiId', 100) &&
+        isOptionalNullableString(data, 'accountHolderName', 120) &&
+        isOptionalNullableNumber(data, 'cowCount', 0, 100000) &&
+        isOptionalNullableNumber(data, 'defaultMilkRate', 0, 10000) &&
+        isOptionalNullableString(data, 'address', 500) &&
+        isOptionalNullableTimestamp(data, 'createdAt') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'userId', 'name', 'phone', 'username', 'password',
+          'address', 'morningQuota', 'eveningQuota', 'milkRate', 'joiningDate',
+          'status', 'currentBalance', 'openingBalance',
+          'lastPaymentDate', 'lastPaymentAmount', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['ownerId', 'name', 'phone', 'status', 'createdAt', 'updatedAt']) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isOptionalNullableString(data, 'userId', 128) &&
+        isValidString(data, 'name', 1, 120) &&
+        isValidString(data, 'phone', 0, 20) &&
+        isOptionalNullableString(data, 'username', 100) &&
+        isOptionalNullableString(data, 'password', 256) &&
+        isOptionalNullableString(data, 'address', 500) &&
+        isOptionalNullableNumber(data, 'morningQuota', 0, 10000) &&
+        isOptionalNullableNumber(data, 'eveningQuota', 0, 10000) &&
+        isOptionalNullableNumber(data, 'milkRate', 0, 100000) &&
+        isOptionalNullableTimestamp(data, 'joiningDate') &&
+        data.status in ['active', 'paused', 'inactive'] &&
+        isOptionalNullableNumber(data, 'currentBalance', -10000000, 10000000) &&
+        isOptionalNullableNumber(data, 'openingBalance', -10000000, 10000000) &&
+        isOptionalNullableTimestamp(data, 'lastPaymentDate') &&
+        isOptionalNullableNumber(data, 'lastPaymentAmount', 0, 10000000) &&
+        isOptionalNullableString(data, 'notes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMilkEntry(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'customerId', 'customerName', 'customerPhone',
+          'customerUserId', 'date', 'morningQty', 'eveningQty', 'totalQty',
+          'ratePerLitre', 'totalAmount', 'isZeroMilk', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'ownerId', 'customerId', 'customerName', 'date',
+          'morningQty', 'eveningQty', 'totalQty', 'ratePerLitre',
+          'totalAmount', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isValidString(data, 'customerId', 1, 128) &&
+        isValidString(data, 'customerName', 1, 120) &&
+        isOptionalNullableString(data, 'customerPhone', 20) &&
+        isOptionalNullableString(data, 'customerUserId', 128) &&
+        data.date is timestamp &&
+        isValidNumberRange(data, 'morningQty', 0, 10000) &&
+        isValidNumberRange(data, 'eveningQty', 0, 10000) &&
+        isValidNumberRange(data, 'totalQty', 0, 20000) &&
+        isValidNumberRange(data, 'ratePerLitre', 0, 100000) &&
+        isValidNumberRange(data, 'totalAmount', 0, 10000000) &&
+        isOptionalNullableBool(data, 'isZeroMilk') &&
+        isOptionalNullableString(data, 'notes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerLedger(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'customerId', 'customerName', 'customerPhone',
+          'customerUserId', 'type', 'category', 'amount',
+          'balanceBefore', 'balanceAfter', 'paymentMethod',
+          'transactionRef', 'referenceId', 'notes', 'transactionDate'
+        ]) &&
+        hasRequiredFields(data, [
+          'ownerId', 'customerId', 'customerName', 'type', 'category',
+          'amount', 'balanceBefore', 'balanceAfter', 'transactionDate'
+        ]) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isValidString(data, 'customerId', 1, 128) &&
+        isValidString(data, 'customerName', 1, 120) &&
+        isOptionalNullableString(data, 'customerPhone', 20) &&
+        isOptionalNullableString(data, 'customerUserId', 128) &&
+        data.type in ['DEBIT', 'CREDIT'] &&
+        data.category in [
+          'DAILY_MILK', 'MONTHLY_BILL', 'PAYMENT_RECEIVED',
+          'ADJUSTMENT', 'OPENING_BALANCE'
+        ] &&
+        isValidNumberRange(data, 'amount', 0, 10000000) &&
+        isValidNumberRange(data, 'balanceBefore', -10000000, 10000000) &&
+        isValidNumberRange(data, 'balanceAfter', -10000000, 10000000) &&
+        isOptionalNullableString(data, 'paymentMethod', 40) &&
+        isOptionalNullableString(data, 'transactionRef', 150) &&
+        isOptionalNullableString(data, 'referenceId', 128) &&
+        isOptionalNullableString(data, 'notes', 1000) &&
+        data.transactionDate is timestamp;
+    }
+
+    function isValidMonthlyBill(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'customerId', 'customerName', 'customerPhone',
+          'customerUserId', 'yearMonth', 'month', 'year',
+          'totalMilkLitres', 'appliedRate', 'currentMonthMilkCharges',
+          'previousBalance', 'paidAmount', 'finalPayable',
+          'outstandingAmount', 'lastPaymentId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'ownerId', 'customerId', 'customerName', 'yearMonth', 'month', 'year',
+          'totalMilkLitres', 'appliedRate', 'currentMonthMilkCharges',
+          'previousBalance', 'paidAmount', 'finalPayable',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isValidString(data, 'customerId', 1, 128) &&
+        isValidString(data, 'customerName', 1, 120) &&
+        isOptionalNullableString(data, 'customerPhone', 20) &&
+        isOptionalNullableString(data, 'customerUserId', 128) &&
+        isValidString(data, 'yearMonth', 1, 100) &&
+        data.month is int && data.month >= 0 && data.month <= 12 &&
+        data.year is int && data.year >= 2000 && data.year <= 2100 &&
+        isValidNumberRange(data, 'totalMilkLitres', 0, 1000000) &&
+        isValidNumberRange(data, 'appliedRate', 0, 100000) &&
+        isValidNumberRange(data, 'currentMonthMilkCharges', 0, 10000000) &&
+        isValidNumberRange(data, 'previousBalance', -10000000, 10000000) &&
+        isValidNumberRange(data, 'paidAmount', 0, 10000000) &&
+        isValidNumberRange(data, 'finalPayable', 0, 10000000) &&
+        isOptionalNullableNumber(data, 'outstandingAmount', 0, 10000000) &&
+        isOptionalNullableString(data, 'lastPaymentId', 128) &&
+        data.status in ['PAID', 'UNPAID', 'PARTIALLY PAID'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'customerId', 'customerName', 'customerPhone',
+          'customerUserId', 'billId', 'amount', 'paymentMethod',
+          'transactionRef', 'status', 'verifiedBy', 'verificationSource',
+          'verifiedAt', 'notes', 'paymentDate', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'ownerId', 'customerId', 'customerName', 'amount',
+          'paymentMethod', 'status', 'verifiedBy',
+          'paymentDate', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isValidString(data, 'customerId', 1, 128) &&
+        isValidString(data, 'customerName', 1, 120) &&
+        isOptionalNullableString(data, 'customerPhone', 20) &&
+        isOptionalNullableString(data, 'customerUserId', 128) &&
+        isOptionalNullableString(data, 'billId', 128) &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.paymentMethod in ['UPI', 'CASH', 'BANK_TRANSFER', 'BANK'] &&
+        isOptionalNullableString(data, 'transactionRef', 150) &&
+        data.status in ['PAID', 'PENDING', 'FAILED'] &&
+        data.verifiedBy in [
+          'OWNER_MANUAL', 'OWNER_VERIFIED',
+          'WEBHOOK_TRUSTED', 'PENDING_VERIFICATION'
+        ] &&
+        isOptionalNullableString(data, 'verificationSource', 64) &&
+        isOptionalNullableTimestamp(data, 'verifiedAt') &&
+        isOptionalNullableString(data, 'notes', 1000) &&
+        data.paymentDate is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentTransition() {
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+      return nextStatus == prevStatus ||
+        (prevStatus == 'PENDING' && nextStatus in ['PAID', 'FAILED']);
+    }
+
+    function isValidExpense(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'ownerId', 'category', 'amount',
+          'description', 'paymentMethod', 'expenseDate', 'createdAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'ownerId', 'category', 'amount', 'paymentMethod', 'expenseDate', 'createdAt'
+        ]) &&
+        isOptionalNullableString(data, 'id', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isValidString(data, 'category', 1, 64) &&
+        isValidNumberRange(data, 'amount', 0, 10000000) &&
+        isOptionalNullableString(data, 'description', 1000) &&
+        data.paymentMethod in ['CASH', 'UPI', 'BANK', 'BANK_TRANSFER'] &&
+        data.expenseDate is timestamp &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'action', 'entityType', 'entityId',
+          'ownerId', 'customerId', 'amount', 'details', 'timestamp'
+        ]) &&
+        hasRequiredFields(data, ['id', 'action', 'ownerId', 'details', 'timestamp']) &&
+        isValidString(data, 'id', 1, 128) &&
+        isValidString(data, 'action', 1, 64) &&
+        isOptionalNullableString(data, 'entityType', 64) &&
+        isOptionalNullableString(data, 'entityId', 128) &&
+        isValidString(data, 'ownerId', 1, 128) &&
+        isOptionalNullableString(data, 'customerId', 128) &&
+        isOptionalNullableNumber(data, 'amount', 0, 10000000) &&
+        isValidString(data, 'details', 1, 1000) &&
+        data.timestamp is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users (Owners & Customers, including self-registration with status == 'pending')
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidUser(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidUser(request.resource.data) &&
+        isImmutableIfPresent('uid') &&
+        isImmutableIfPresent('role') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 2. Dairy Profiles (Dairy settings & UPI details)
+    match /dairy_profiles/{profileId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidDairyProfile(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidDairyProfile(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 3. Customers (Managed by Dairy Owner, read/deleted on customer account flows)
+    match /customers/{customerId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidCustomer(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidCustomer(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 4. Daily Milk Entries
+    match /milk_entries/{entryId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidMilkEntry(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidMilkEntry(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('customerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 5. Customer Ledgers (Double-entry debit/credit records)
+    match /customer_ledgers/{ledgerId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidCustomerLedger(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidCustomerLedger(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('customerId') &&
+        isImmutableIfPresent('transactionDate');
+      allow delete: if isSignedIn();
+    }
+
+    // 6. Monthly Bills
+    match /monthly_bills/{billId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidMonthlyBill(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidMonthlyBill(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('customerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 7. Payments (Customer PENDING intents & Owner verified payments)
+    match /payments/{paymentId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidPayment(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidPayment(request.resource.data) &&
+        isValidPaymentTransition() &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('customerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 8. Dairy Expenses
+    match /expenses/{expenseId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidExpense(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidExpense(request.resource.data) &&
+        isImmutableIfPresent('ownerId') &&
+        isImmutableIfPresent('createdAt');
+      allow delete: if isSignedIn();
+    }
+
+    // 9. Audit Logs (Append-only immutable trail)
+    match /audit_logs/{logId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Default Deny: Reject all access to any undocumented collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

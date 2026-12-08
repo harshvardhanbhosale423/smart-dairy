@@ -51,7 +51,7 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
 
     try {
       await NetworkService.ensureCloudAuth();
-      final doc = await FirebaseFirestore.instance
+      final doc = await NetworkService.db
           .collection('dairy_profiles')
           .doc(user.uid)
           .get(const GetOptions(source: Source.server));
@@ -123,7 +123,7 @@ class _DairyProfileScreenState extends State<DairyProfileScreen> {
 
     try {
       await NetworkService.ensureCloudAuth();
-      await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).set(
+      await NetworkService.db.collection('dairy_profiles').doc(user.uid).set(
         profileData,
         SetOptions(merge: true),
       );

@@ -12,7 +12,7 @@ import '../../../core/services/local_database_service.dart';
 import '../../../core/services/network_service.dart';
 
 class BillingRepository {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => NetworkService.db;
   final LocalDatabaseService _localDb = LocalDatabaseService();
   final MilkEntryRepository _milkRepo = MilkEntryRepository();
 

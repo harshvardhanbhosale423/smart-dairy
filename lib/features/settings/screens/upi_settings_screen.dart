@@ -37,7 +37,7 @@ class _UpiSettingsScreenState extends State<UpiSettingsScreen> {
 
     try {
       await NetworkService.ensureCloudAuth();
-      final doc = await FirebaseFirestore.instance
+      final doc = await NetworkService.db
           .collection('dairy_profiles')
           .doc(user.uid)
           .get(const GetOptions(source: Source.server));
@@ -86,7 +86,7 @@ class _UpiSettingsScreenState extends State<UpiSettingsScreen> {
 
     try {
       await NetworkService.ensureCloudAuth();
-      await FirebaseFirestore.instance.collection('dairy_profiles').doc(user.uid).set(
+      await NetworkService.db.collection('dairy_profiles').doc(user.uid).set(
         {
           'id': user.uid,
           'ownerId': user.uid,

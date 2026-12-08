@@ -202,7 +202,7 @@ class SettingsScreen extends StatelessWidget {
 
           Center(
             child: Text(
-              'Smart Dairy v1.2.1 (Live Cloud Build)\nDesigned for Small Cow Dairy Management',
+              'Smart Dairy v1.2.2 (Live Cloud Build)\nDesigned for Small Cow Dairy Management',
               style: TextStyle(fontSize: 11, color: AppColors.textMuted.withOpacity(0.7)),
               textAlign: TextAlign.center,
             ),
